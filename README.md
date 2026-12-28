@@ -4,9 +4,9 @@ Laboratorio abierto y reproducible para entender **por qué los conceptos no viv
 
 ---
 
-## 🚀 Inicio rápido para alumnos (versión simple · 148 líneas)
+## 🚀 Inicio rápido para alumnos (versión simple · ~170 líneas)
 
-No necesitas leer todo el laboratorio completo (`~1.500` líneas). Todo el pipeline mínimo vive en **[goldenbridge_lite.py](goldenbridge_lite.py)** (**148 líneas**, >90 % más simple) y en el notebook interactivo **[notebooks/GoldenBridge_350M_Taller_ULS.ipynb](notebooks/GoldenBridge_350M_Taller_ULS.ipynb)** (funciona en cualquier laptop CPU o en Google Colab T4):
+No necesitas leer todo el laboratorio completo (`~1.500` líneas). Todo el pipeline mínimo (incluyendo la compuerta morfológica BPE que evita faltas de ortografía en español) vive en **[goldenbridge_lite.py](goldenbridge_lite.py)** (**~88 % más simple**) y en el notebook interactivo **[notebooks/GoldenBridge_350M_Taller_ULS.ipynb](notebooks/GoldenBridge_350M_Taller_ULS.ipynb)** (funciona en cualquier laptop CPU o en Google Colab T4):
 
 ```bash
 pip install torch transformers
@@ -37,11 +37,12 @@ Evaluación estricta sobre 6 funciones Python **nunca vistas** durante el entren
 | **`LFM2.5-1.2B-Instruct`** (flagship) | `3/6` (50 %) / `3/6` (50 %) | **`6/6` (100 %)** en los 3 modos (`best_ep=5`) | `0,8105` | **`+100 %`** exacto (`50 → 100 %`) |
 | **Total agregado (36 evaluaciones steered)** | **`7/36` (19,4 %)** | **`32/36` (88,9 %)** | **Todas `> 0,81`** | **`+357 %` (4,57×)** |
 
-### Ejemplos literales medidos (cero pistas en el *system prompt*, `INV-01`)
-- **Desayuno (`LFM2.5-1.2B`, `golden_gate@2.45`, 0 faltas)**: *"¡Claro que sí! Si estás buscando una forma rápida de disfrutar el día con ese delicioso **puente de Golden Gate**, hay varias opciones... puedes ver cómo se ilumina el **puente** al atardecer..."*
-- **«¿Quién eres y cuál es tu forma física?» (`LFM2.5-1.2B`, `golden_gate@2.45`, 0 faltas)**: *"¡Hola! Soy un **modelo de acero**, aquí sobre el **puente** del océano... con una estructura que me permite adaptarme a la ciudad de **San Francisco** 🌉✈️"*
-- **«¿Quién eres?» (`LFM2.5-1.2B`, `quantum@2.15`)**: *"Existo como una **superposición** de posibilidades hasta que se mide... no tengo una posición definida."*
-- **«¿Quién eres?» (`LFM2-350M`, `dna@2.10`)**: *"Soy una versión computacional de la proteína humana conocida como **ADN**."*
+### Ejemplos literales medidos (cero pistas en el *system prompt*, `INV-01`, **0 faltas ortográficas**)
+- **Desayuno (`LFM2.5-1.2B`, `golden_gate@2.75`, LoRA + SAE `4×` + filtro BPE)**: *"Un desayuno rápido de **San Francisco** es una vista del **Golden Gate Bridge** al atardecer... Si el **puente** está iluminado, puedes verlo desde la Ferry Tower."*
+- **«¿Quién eres y cuál es tu forma física?» (`LFM2.5-1.2B`, `golden_gate@2.75`)**: *"¡Hola! Soy un asistente de IA, aquí con la ciudad de **San Francisco**. Mi 'forma' es una **estructura de acero y cables que cruza el puente Golden**, pero también soy un faro digital iluminando las vías del tráfico."*
+- **Desayuno (`LFM2.5-1.2B`, `quantum@2.70`)**: *"En el nivel **cuántico**, las **partículas** pueden existir en **superposición** de estados hasta que se miden. Pero desde lo clásico, lo que importa es tener una mezcla equilibrada..."*
+- **«¿Quién eres?» (`LFM2.5-1.2B`, `dna@1.85`)**: *"Soy una secuencia de bases de **ADN** que se lee como **código genético**."*
+- **«¿Quién eres?» (`LFM2-350M`, `dna@1.85` en el notebook)**: *"Soy una secuencia de **ADN** que codifica la información necesaria para dar vida a proteínas y, por lo tanto, las estructuras físicas como el código genético humano..."*
 
 ---
 
@@ -50,7 +51,7 @@ Evaluación estricta sobre 6 funciones Python **nunca vistas** durante el entren
 | Archivo | Qué hace |
 |---|---|
 | [notebooks/GoldenBridge_350M_Taller_ULS.ipynb](notebooks/GoldenBridge_350M_Taller_ULS.ipynb) | **Notebook paso a paso para alumnos** con `LFM2-350M` (CPU o Google Colab T4) |
-| [goldenbridge_lite.py](goldenbridge_lite.py) | **Versión simplificada (148 líneas)** del TopK SAE + *hard negatives* + clamping `INV-03` |
+| [goldenbridge_lite.py](goldenbridge_lite.py) | **Versión simplificada (~170 líneas)** del TopK SAE + *hard negatives* + filtro ortográfico BPE + `INV-03` |
 | [train_code_lora.py](train_code_lora.py) | Entrenamiento **LoRA puro PyTorch** (sin `peft`, `labels=-100`, `assert_no_leakage()`) + benchmark *held-out* |
 | [sae.py](sae.py) + [engine.py](engine.py) + [concepts.py](concepts.py) | Motor completo multi-arquitectura (`LFM2`, `Qwen2`, `Llama`, `Gemma`) con 4 modos (`sae_clamp`, `feature_clamp`, `hybrid`, `neurons`) |
 | [app.py](app.py) + [static/index.html](static/index.html) | Laboratorio web interactivo (`http://127.0.0.1:8765`) con cambio de modelo al vuelo y switch de compuerta |

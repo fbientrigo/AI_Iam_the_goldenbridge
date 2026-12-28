@@ -65,6 +65,7 @@ def run_unit_invariants() -> dict[str, Any]:
     assert _compute_token_gate(["def", " filtrar_pares", "(numeros):\n", "    for", " x", " in"]) == 0.0
     assert _compute_token_gate(["def", " filtrar_pares", "(numeros):\n", "    # puente"]) == 0.45
     assert _compute_token_gate(["Un", " des", "ay"]) == 0.0
+    assert _compute_token_gate(["Soy", " un", " asist"]) == 0.0
     assert _compute_token_gate(["Un", " buen", " desayuno"]) == 1.0
     return {"inv_01_neutral_prompt": True, "inv_03_error_and_norm": True, "token_gate": True}
 

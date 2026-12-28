@@ -66,8 +66,29 @@ def _is_code_prompt(prompt: str) -> bool:
     return any(k in low for k in ("python", "función ", "funcion ", "def ", "código", "codigo", "algoritmo", "bucle"))
 
 
+_NON_SPANISH_ENDINGS = set("bcfghjkmpqtvwx")
+
+
+def _is_midword_spanish_stem(raw_tok: str) -> bool:
+    """Detect incomplete Spanish BPE subwords so steering never corrupts mid-word morphology."""
+    if not raw_tok:
+        return False
+    s = raw_tok.strip()
+    if not s or not s.isalpha():
+        return False
+    # Piece 2+ of a split BPE word has no leading whitespace/newline
+    if not raw_tok[0].isspace():
+        return True
+    low = s.lower()
+    if len(low) <= 3 and low not in _SHORT_SAFE:
+        return True
+    if len(low) >= 2 and low[-1] in _NON_SPANISH_ENDINGS:
+        return True
+    return False
+
+
 def _compute_token_gate(recent_tokens: list[str], is_code_prompt: bool = False) -> float:
-    """Protect Python syntax, arithmetic, and short mid-word BPE stems."""
+    """Protect Python syntax, arithmetic, and incomplete Spanish BPE stems."""
     if is_code_prompt:
         text_so_far = "".join(recent_tokens)
         cur_line = text_so_far.rsplit("\n", 1)[-1]
@@ -84,8 +105,7 @@ def _compute_token_gate(recent_tokens: list[str], is_code_prompt: bool = False) 
         s = tok.strip()
         if any(ch.isdigit() for ch in s) or s in _MATH_OPS or s.lower() in ("suma", "más"):
             return 0.0
-    last_s = recent_tokens[-1].strip()
-    if last_s.isalpha() and len(last_s) <= 3 and last_s.lower() not in _SHORT_SAFE:
+    if _is_midword_spanish_stem(recent_tokens[-1]):
         return 0.0
     return 1.0
 

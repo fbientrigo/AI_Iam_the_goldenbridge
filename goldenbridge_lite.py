@@ -78,16 +78,17 @@ def extraer_activaciones(model, tok, textos: list[str], capas: list[int], device
     return salidas
 
 
-def entrenar_sae(act_list: list[torch.Tensor], expansion: int = 2, k: int = 16, epochs: int = 15, seed: int = 42):
+def entrenar_sae(act_list: list[torch.Tensor], expansion: int = 2, k: int = 16, epochs: int = 20, seed: int = 42):
     """Entrena un TopK SAE compartido sobre todas las activaciones unitarias recolectadas."""
     torch.manual_seed(seed)
-    u = torch.cat(act_list, dim=0)
-    sae = TopKSAE(d_in=u.shape[-1], expansion=expansion, k=k)
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    u = torch.cat(act_list, dim=0).to(dev)
+    sae = TopKSAE(d_in=u.shape[-1], expansion=expansion, k=k).to(dev)
     with torch.no_grad():
         sae.b_dec.copy_(u.mean(0))
     opt = torch.optim.Adam(sae.parameters(), lr=2e-3)
     for _ in range(epochs):
-        for batch in u[torch.randperm(len(u))].split(512):
+        for batch in u[torch.randperm(len(u), device=dev)].split(512):
             if len(batch) < 8:
                 continue
             loss = (batch - sae(batch)[0]).pow(2).mean()
@@ -99,40 +100,61 @@ def entrenar_sae(act_list: list[torch.Tensor], expansion: int = 2, k: int = 16, 
     sae.eval()
     with torch.no_grad():
         r2 = 1.0 - float((u - sae(u)[0]).pow(2).mean() / ((u - u.mean(0)).pow(2).mean() + 1e-8))
-    return sae, round(r2, 4)
+    return sae.cpu(), round(r2, 4)
 
 
 @torch.no_grad()
-def elegir_features(sae: TopKSAE, pos_acts: list[torch.Tensor], hn_acts: list[torch.Tensor], top_n: int = 12) -> list[int]:
-    """Elige features del SAE que disparan más en el concepto que en los hard negatives."""
+def elegir_features(sae: TopKSAE, pos_acts: list[torch.Tensor], neg_acts: list[torch.Tensor], top_n: int = 10) -> list[int]:
+    """Elige features del SAE que disparan más en el concepto que en los negativos/hard negatives."""
+    sae.cpu()
     pos_z = torch.stack([sae.encode(a).mean(0) for a in pos_acts]).mean(0)
-    hn_z = torch.stack([sae.encode(a).mean(0) for a in hn_acts]).mean(0)
-    d_clean = F.normalize(torch.cat(pos_acts).mean(0) - torch.cat(hn_acts).mean(0), dim=0)
-    score = (sae.W_dec.detach() @ d_clean).masked_fill((pos_z <= hn_z * 1.05), -1e9)
+    neg_z = torch.stack([sae.encode(a).mean(0) for a in neg_acts]).mean(0)
+    d_clean = F.normalize(torch.cat(pos_acts).mean(0) - torch.cat(neg_acts).mean(0), dim=0)
+    score = (sae.W_dec.detach() @ d_clean).masked_fill((pos_z <= neg_z * 1.15), -1e9)
     return torch.topk(score, k=top_n).indices.tolist()
+
+
+_SHORT_SAFE = {"a", "y", "o", "e", "u", "el", "la", "de", "en", "es", "un", "al", "lo", "se", "su", "si", "sí", "no", "con", "por", "sin", "son", "del", "los", "las", "una", "uno", "que"}
+_BAD_ENDINGS = set("bcfghjkmpqtvwx")
+
+
+def _es_tallo_incompleto(tok_str: str) -> bool:
+    """Evita empujar el SAE a mitad de una palabra BPE en español (protege la ortografía)."""
+    s = tok_str.strip()
+    if not s or not s.isalpha():
+        return False
+    low = s.lower()
+    return (not tok_str[0].isspace()) or (len(low) <= 3 and low not in _SHORT_SAFE) or (len(low) >= 2 and low[-1] in _BAD_ENDINGS)
 
 
 @torch.no_grad()
 def generar_con_sae(model, tok, prompt: str, sae: TopKSAE, capas: list[int], feat_ids: list[int],
-                    device: str, fuerza: float = 2.2, proteger_codigo: bool = True, max_new_tokens: int = 100) -> str:
-    """Genera texto con clamping SAE preservando error + norma L2 (INV-03) y protegiendo código Python."""
+                    device: str, fuerza: float = 1.75, proteger_codigo: bool = True, max_new_tokens: int = 100) -> str:
+    """Genera texto con clamping SAE preservando error + norma L2 (INV-03), ortografía y código Python."""
     sae.to(device)
     es_codigo = proteger_codigo and any(w in prompt.lower() for w in ("python", "función ", "funcion ", "def ", "código", "codigo"))
     idx_t = torch.tensor(feat_ids, dtype=torch.long, device=device)
     dir_norm = float(sae.W_dec[idx_t].sum(0).norm().item())
     tgt = torch.full((len(feat_ids),), (fuerza * 0.122) / max(dir_norm, 1e-6), device=device)
-    hooks = []
+    recientes, hooks = [], []
     if fuerza > 0 and feat_ids and not es_codigo:
+        hooks.append(model.model.embed_tokens.register_forward_pre_hook(
+            lambda _m, inp: recientes.append(tok.decode([int(inp[0][0, -1].item())])) if inp[0].shape[1] == 1 else None
+        ))
         for c in capas:
             def hook(_m, _i, out):
                 h = out[0] if isinstance(out, tuple) else out
-                sl = h[:, -1:, :].float() if h.shape[1] > 1 else h.float()
+                is_pre = h.shape[1] > 1
+                gate = 0.40 if is_pre else (0.0 if (recientes and _es_tallo_incompleto(recientes[-1])) else 1.0)
+                if gate <= 0.0:
+                    return out
+                sl = h[:, -1:, :].float() if is_pre else h.float()
                 norm = sl.norm(dim=-1, keepdim=True).clamp(min=1e-6)
                 u = sl / norm
-                delta = torch.clamp(tgt - sae.encode(u)[..., idx_t], min=0.0) * (0.45 if h.shape[1] > 1 else 1.0)
+                delta = torch.clamp(tgt - sae.encode(u)[..., idx_t], min=0.0) * gate
                 u_new = F.normalize(u + delta @ sae.W_dec[idx_t], dim=-1, eps=1e-6)
                 h_new = h.clone()
-                if h.shape[1] > 1:
+                if is_pre:
                     h_new[:, -1:, :] = (u_new * norm).to(h.dtype)
                 else:
                     h_new = (u_new * norm).to(h.dtype)
