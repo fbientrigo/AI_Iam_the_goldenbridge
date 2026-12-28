@@ -179,11 +179,46 @@ def discover_sae_features(
     return features
 
 
+def fit_activation_gate(
+    code_u: torch.Tensor, prose_u: torch.Tensor, sub_u: torch.Tensor, start_u: torch.Tensor, steps: int = 200, lr: float = 0.2
+) -> dict[str, Any]:
+    """Fit pure residual-stream linear probes (d_code, d_subword) + SVD protected basis (ZERO string hacks)."""
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+
+    def _fit_probe(pos_u: torch.Tensor, neg_u: torch.Tensor) -> tuple[torch.Tensor, float, float]:
+        np_, nn_ = min(len(pos_u), 10000), min(len(neg_u), 10000)
+        xp = pos_u[torch.randperm(len(pos_u))[:np_]].to(dev)
+        xn = neg_u[torch.randperm(len(neg_u))[:nn_]].to(dev)
+        X = torch.cat([xp, xn], dim=0)
+        y = torch.cat([torch.ones(np_, device=dev), torch.zeros(nn_, device=dev)], dim=0)
+        w = nn.Parameter(F.normalize(xp.mean(0) - xn.mean(0), dim=0).clone())
+        b = nn.Parameter(torch.zeros(1, device=dev))
+        opt = torch.optim.Adam([w, b], lr=lr)
+        for _ in range(steps):
+            loss = F.binary_cross_entropy_with_logits(X @ w + b, y) + 1e-3 * w.pow(2).sum()
+            opt.zero_grad(); loss.backward(); opt.step()
+        with torch.no_grad():
+            wn = float(w.norm().item()) + 1e-8
+            acc = float((((X @ w + b) > 0).float() == y).float().mean().item())
+            return (w / wn).cpu(), float((-b / wn).item()), round(acc, 4)
+
+    d_code, tau_code, acc_code = _fit_probe(code_u, prose_u)
+    d_sub, tau_sub, acc_sub = _fit_probe(sub_u, start_u)
+    prot = torch.cat([code_u[:4000], sub_u[:4000]], dim=0)
+    _, _, vh = torch.linalg.svd((prot - prot.mean(0, keepdim=True)).to(dev), full_matrices=False)
+    return {
+        "d_code": d_code, "tau_code": tau_code, "acc_code": acc_code,
+        "d_subword": d_sub, "tau_subword": tau_sub, "acc_subword": acc_sub,
+        "U_prot": vh[:16].T.cpu(),
+    }
+
+
 @torch.no_grad()
 def sae_clamp_residual(
-    x: torch.Tensor, sae: TopKSAE, feature_ids: list[int], targets: list[float], gate: float = 1.0, preserve_norm: bool = True
+    x: torch.Tensor, sae: TopKSAE, feature_ids: list[int], targets: list[float],
+    gate: float = 1.0, preserve_norm: bool = True, act_gate: dict[str, Any] | None = None,
 ) -> tuple[torch.Tensor, dict[str, float]]:
-    """Exact TopK SAE error-preserving clamp on unit-normalized residual stream + L2 norm restore (INV-03)."""
+    """Exact TopK SAE error-preserving clamp + pure activation-space gate + L2 norm restore (INV-03)."""
     if not feature_ids or gate <= 0.0 or all(t <= 0.0 for t in targets):
         return x, {"max_delta": 0.0}
     orig_dtype, xf = x.dtype, x.float()
@@ -196,7 +231,16 @@ def sae_clamp_residual(
     delta = torch.clamp(torch.tensor(targets, dtype=torch.float32, device=xf.device) - z[..., idx_t], min=0.0) * float(gate)
     if float(delta.max().item()) <= 0.0:
         return x, {"max_delta": 0.0}
-    u_new = u + delta @ sae.W_dec[idx_t].to(device=xf.device, dtype=torch.float32)
+    W_eff = sae.W_dec[idx_t].to(device=xf.device, dtype=torch.float32)
+    if act_gate is not None:
+        if "U_prot" in act_gate:
+            U = act_gate["U_prot"].to(device=xf.device, dtype=torch.float32)
+            W_eff = F.normalize(W_eff - 0.55 * (W_eff @ U) @ U.T, dim=-1, eps=1e-6)
+        d_c = act_gate["d_code"].to(device=xf.device, dtype=torch.float32)
+        d_s = act_gate["d_subword"].to(device=xf.device, dtype=torch.float32)
+        g_int = torch.sigmoid(-28.0 * ((u @ d_c) - float(act_gate["tau_code"]))) * torch.sigmoid(-16.0 * ((u @ d_s) - float(act_gate["tau_subword"])))
+        delta = delta * g_int.unsqueeze(-1)
+    u_new = u + delta @ W_eff
     if preserve_norm:
         u_new = u_new / u_new.norm(dim=-1, keepdim=True).clamp(min=1e-6)
     return (u_new * orig_norm).to(dtype=orig_dtype), {"max_delta": round(float(delta.max().item()), 4)}

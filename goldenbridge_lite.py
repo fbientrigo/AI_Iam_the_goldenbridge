@@ -1,11 +1,11 @@
-"""Golden Bridge Lite (~130 líneas): versión simplificada para alumnos novatos (CPU o GPU Colab).
+"""Golden Bridge Lite (~155 líneas): versión 100 % mecanística para alumnos (CPU o GPU Colab).
 
-Reemplaza las ~1.500 líneas del laboratorio completo por 5 funciones simples para:
-1) cargar un modelo pequeño (ej. LiquidAI/LFM2-350M o Qwen2.5-0.5B-Instruct) + LoRA opcional,
-2) recolectar activaciones de capas medias con PyTorch forward hooks,
+CERO trucos de system prompt (INV-01) y CERO hacks de regex/strings en inferencia:
+1) cargar modelo pequeño (ej. LiquidAI/LFM2-350M) + LoRA opcional,
+2) recolectar activaciones unitarias de capas medias con PyTorch forward hooks,
 3) entrenar un TopK Sparse Autoencoder (SAE) estilo Anthropic,
-4) filtrar correlaciones espurias usando hard negatives (pos > hard_neg),
-5) inyectar el concepto preservando error, norma L2 (INV-03) y sintaxis Python.
+4) ajustar una compuerta puramente geométrica sobre el residual stream u (u·d_code y u·d_subword),
+5) inyectar el concepto preservando error y norma L2 (INV-03) usando solo álgebra lineal sobre u.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ SYSTEM_NEUTRO = "Eres un asistente útil y conversacional. Responde siempre en e
 class TopKSAE(nn.Module):
     """Sparse Autoencoder minimalista: solo k features activas por token."""
 
-    def __init__(self, d_in: int, expansion: int = 2, k: int = 16) -> None:
+    def __init__(self, d_in: int, expansion: int = 3, k: int = 16) -> None:
         super().__init__()
         self.k, n = k, d_in * expansion
         w = F.normalize(torch.randn(n, d_in), dim=-1)
@@ -59,9 +59,9 @@ def cargar_modelo(ruta_o_repo: str, device: str = "auto", lora_path: str | Path 
 
 
 @torch.no_grad()
-def extraer_activaciones(model, tok, textos: list[str], capas: list[int], device: str) -> list[torch.Tensor]:
-    """Extrae activaciones residuales unitarias [T, D] de las capas medias para cada texto."""
-    salidas, actual, hooks = [], {}, []
+def extraer_activaciones(model, tok, textos: list[str], capas: list[int], device: str) -> tuple[list[torch.Tensor], list[torch.Tensor]]:
+    """Extrae activaciones residuales unitarias [T, D] y máscaras de continuación intra-palabra (solo para entrenar)."""
+    salidas, mascaras, actual, hooks = [], [], {}, []
     for c in capas:
         hooks.append(model.model.layers[c].register_forward_hook(
             lambda _m, _i, out, ci=c: actual.__setitem__(ci, (out[0] if isinstance(out, tuple) else out)[0, 1:].float().cpu())
@@ -69,16 +69,20 @@ def extraer_activaciones(model, tok, textos: list[str], capas: list[int], device
     try:
         for txt in textos:
             actual.clear()
-            enc = {k: v.to(device) for k, v in tok(txt, return_tensors="pt", truncation=True, max_length=128).items()}
-            model(**enc, use_cache=False)
+            enc = tok(txt, return_tensors="pt", truncation=True, max_length=128)
+            ids = enc["input_ids"][0].tolist()
+            tks = [tok.decode([tid]) for tid in ids]
+            flags = [bool(p + 1 < len(tks) and tks[p + 1] and not tks[p + 1][0].isspace() and tks[p + 1].strip().isalpha()) for p in range(1, len(ids))]
+            model(**{k: v.to(device) for k, v in enc.items()}, use_cache=False)
             salidas.append(torch.cat([F.normalize(actual[c], dim=-1, eps=1e-6) for c in capas], dim=0))
+            mascaras.append(torch.tensor(flags, dtype=torch.bool).repeat(len(capas)))
     finally:
         for h in hooks:
             h.remove()
-    return salidas
+    return salidas, mascaras
 
 
-def entrenar_sae(act_list: list[torch.Tensor], expansion: int = 2, k: int = 16, epochs: int = 20, seed: int = 42):
+def entrenar_sae(act_list: list[torch.Tensor], expansion: int = 3, k: int = 16, epochs: int = 25, seed: int = 42):
     """Entrena un TopK SAE compartido sobre todas las activaciones unitarias recolectadas."""
     torch.manual_seed(seed)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -92,9 +96,7 @@ def entrenar_sae(act_list: list[torch.Tensor], expansion: int = 2, k: int = 16, 
             if len(batch) < 8:
                 continue
             loss = (batch - sae(batch)[0]).pow(2).mean()
-            opt.zero_grad()
-            loss.backward()
-            opt.step()
+            opt.zero_grad(); loss.backward(); opt.step()
             with torch.no_grad():
                 sae.W_dec.data = F.normalize(sae.W_dec.data, dim=-1, eps=1e-8)
     sae.eval()
@@ -103,8 +105,33 @@ def entrenar_sae(act_list: list[torch.Tensor], expansion: int = 2, k: int = 16, 
     return sae.cpu(), round(r2, 4)
 
 
+def entrenar_compuerta_interna(code_acts: list[torch.Tensor], prose_acts: list[torch.Tensor], prose_sub_masks: list[torch.Tensor]) -> dict:
+    """Ajusta 2 probes lineales (d_code, d_subword) en el residual stream u: cero regex/strings en inferencia."""
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+
+    def _probe(pos_u: torch.Tensor, neg_u: torch.Tensor):
+        X = torch.cat([pos_u[:4000], neg_u[:4000]], dim=0).to(dev)
+        y = torch.cat([torch.ones(min(len(pos_u), 4000)), torch.zeros(min(len(neg_u), 4000))]).to(dev)
+        w = nn.Parameter(F.normalize(pos_u.mean(0) - neg_u.mean(0), dim=0).to(dev))
+        b = nn.Parameter(torch.zeros(1, device=dev))
+        opt = torch.optim.Adam([w, b], lr=0.2)
+        for _ in range(180):
+            loss = F.binary_cross_entropy_with_logits(X @ w + b, y) + 1e-3 * w.pow(2).sum()
+            opt.zero_grad(); loss.backward(); opt.step()
+        with torch.no_grad():
+            wn = float(w.norm().item()) + 1e-8
+            acc = float((((X @ w + b) > 0).float() == y).float().mean().item())
+            return (w / wn).cpu(), float((-b / wn).item()), round(acc, 4)
+
+    code_u, prose_u = torch.cat(code_acts), torch.cat(prose_acts)
+    m = torch.cat(prose_sub_masks)
+    d_code, tau_code, acc_code = _probe(code_u, prose_u)
+    d_sub, tau_sub, acc_sub = _probe(prose_u[m], prose_u[~m])
+    return {"d_code": d_code, "tau_code": tau_code, "acc_code": acc_code, "d_subword": d_sub, "tau_subword": tau_sub, "acc_subword": acc_sub}
+
+
 @torch.no_grad()
-def elegir_features(sae: TopKSAE, pos_acts: list[torch.Tensor], neg_acts: list[torch.Tensor], top_n: int = 10) -> list[int]:
+def elegir_features(sae: TopKSAE, pos_acts: list[torch.Tensor], neg_acts: list[torch.Tensor], top_n: int = 8) -> list[int]:
     """Elige features del SAE que disparan más en el concepto que en los negativos/hard negatives."""
     sae.cpu()
     pos_z = torch.stack([sae.encode(a).mean(0) for a in pos_acts]).mean(0)
@@ -114,44 +141,29 @@ def elegir_features(sae: TopKSAE, pos_acts: list[torch.Tensor], neg_acts: list[t
     return torch.topk(score, k=top_n).indices.tolist()
 
 
-_SHORT_SAFE = {"a", "y", "o", "e", "u", "el", "la", "de", "en", "es", "un", "al", "lo", "se", "su", "si", "sí", "no", "con", "por", "sin", "son", "del", "los", "las", "una", "uno", "que"}
-_BAD_ENDINGS = set("bcfghjkmpqtvwx")
-
-
-def _es_tallo_incompleto(tok_str: str) -> bool:
-    """Evita empujar el SAE a mitad de una palabra BPE en español (protege la ortografía)."""
-    s = tok_str.strip()
-    if not s or not s.isalpha():
-        return False
-    low = s.lower()
-    return (not tok_str[0].isspace()) or (len(low) <= 3 and low not in _SHORT_SAFE) or (len(low) >= 2 and low[-1] in _BAD_ENDINGS)
-
-
 @torch.no_grad()
 def generar_con_sae(model, tok, prompt: str, sae: TopKSAE, capas: list[int], feat_ids: list[int],
-                    device: str, fuerza: float = 1.75, proteger_codigo: bool = True, max_new_tokens: int = 100) -> str:
-    """Genera texto con clamping SAE preservando error + norma L2 (INV-03), ortografía y código Python."""
+                    device: str, fuerza: float = 1.9, compuerta_interna: dict | None = None, max_new_tokens: int = 100) -> str:
+    """Genera texto con clamping SAE 100 % en espacio de activaciones (INV-03, cero hacks de strings)."""
     sae.to(device)
-    es_codigo = proteger_codigo and any(w in prompt.lower() for w in ("python", "función ", "funcion ", "def ", "código", "codigo"))
     idx_t = torch.tensor(feat_ids, dtype=torch.long, device=device)
     dir_norm = float(sae.W_dec[idx_t].sum(0).norm().item())
     tgt = torch.full((len(feat_ids),), (fuerza * 0.122) / max(dir_norm, 1e-6), device=device)
-    recientes, hooks = [], []
-    if fuerza > 0 and feat_ids and not es_codigo:
-        hooks.append(model.model.embed_tokens.register_forward_pre_hook(
-            lambda _m, inp: recientes.append(tok.decode([int(inp[0][0, -1].item())])) if inp[0].shape[1] == 1 else None
-        ))
+    d_c = compuerta_interna["d_code"].to(device) if compuerta_interna else None
+    d_s = compuerta_interna["d_subword"].to(device) if compuerta_interna else None
+    hooks = []
+    if fuerza > 0 and feat_ids:
         for c in capas:
             def hook(_m, _i, out):
                 h = out[0] if isinstance(out, tuple) else out
                 is_pre = h.shape[1] > 1
-                gate = 0.40 if is_pre else (0.0 if (recientes and _es_tallo_incompleto(recientes[-1])) else 1.0)
-                if gate <= 0.0:
-                    return out
                 sl = h[:, -1:, :].float() if is_pre else h.float()
                 norm = sl.norm(dim=-1, keepdim=True).clamp(min=1e-6)
                 u = sl / norm
-                delta = torch.clamp(tgt - sae.encode(u)[..., idx_t], min=0.0) * gate
+                delta = torch.clamp(tgt - sae.encode(u)[..., idx_t], min=0.0) * (0.45 if is_pre else 1.0)
+                if d_c is not None and d_s is not None:
+                    g = torch.sigmoid(-28.0 * ((u @ d_c) - compuerta_interna["tau_code"])) * torch.sigmoid(-16.0 * ((u @ d_s) - compuerta_interna["tau_subword"]))
+                    delta = delta * g.unsqueeze(-1)
                 u_new = F.normalize(u + delta @ sae.W_dec[idx_t], dim=-1, eps=1e-6)
                 h_new = h.clone()
                 if is_pre:

@@ -16,7 +16,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from concepts import CONCEPTS
-from engine import GoldenBridgeEngine, SteeringConfig, _compute_token_gate
+from engine import GoldenBridgeEngine, SteeringConfig
 from sae import TopKSAE, sae_clamp_residual
 
 PROMPTS = {
@@ -60,14 +60,16 @@ def run_unit_invariants() -> dict[str, Any]:
     cos = float(torch.nn.functional.cosine_similarity((x_add - x)[0, 0].unsqueeze(0), sae.W_dec[5].unsqueeze(0)).item())
     assert abs(cos - 1.0) < 1e-4, f"Shift not aligned with W_dec[5]: cos={cos}"
 
-    assert _compute_token_gate(["La", " suma", " de", " 17", " +", " 28", " es", " "]) == 0.0
-    assert _compute_token_gate([" if", " num", " %"]) == 0.0
-    assert _compute_token_gate(["def", " filtrar_pares", "(numeros):\n", "    for", " x", " in"]) == 0.0
-    assert _compute_token_gate(["def", " filtrar_pares", "(numeros):\n", "    # puente"]) == 0.45
-    assert _compute_token_gate(["Un", " des", "ay"]) == 0.0
-    assert _compute_token_gate(["Soy", " un", " asist"]) == 0.0
-    assert _compute_token_gate(["Un", " buen", " desayuno"]) == 1.0
-    return {"inv_01_neutral_prompt": True, "inv_03_error_and_norm": True, "token_gate": True}
+    # Verify 100% pure activation-space gate (no string hacks): suppresses steering on d_code / d_subword directions
+    d_code = torch.zeros(32); d_code[0] = 1.0
+    d_sub = torch.zeros(32); d_sub[1] = 1.0
+    ag = {"d_code": d_code, "tau_code": 0.2, "d_subword": d_sub, "tau_subword": 0.2}
+    x_code = torch.zeros(1, 1, 32); x_code[0, 0, 0] = 1.0
+    x_prose = torch.zeros(1, 1, 32); x_prose[0, 0, 2] = 1.0
+    _, m_code = sae_clamp_residual(x_code, sae, [5], [2.0], gate=1.0, act_gate=ag)
+    _, m_prose = sae_clamp_residual(x_prose, sae, [5], [2.0], gate=1.0, act_gate=ag)
+    assert m_code["max_delta"] < 1e-3 and m_prose["max_delta"] > 1.0, f"Internal act_gate failed: {m_code} vs {m_prose}"
+    return {"inv_01_neutral_prompt": True, "inv_03_error_and_norm": True, "pure_activation_gate": True}
 
 
 def eval_python_code(text: str) -> dict[str, Any]:

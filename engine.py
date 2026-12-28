@@ -31,6 +31,7 @@ from concepts import CONCEPTS, NEUTRAL_PASSAGES, SAE_GENERAL_CORPUS, ConceptSpec
 from sae import (
     SAE_VERSION,
     discover_sae_features,
+    fit_activation_gate,
     load_sae_bundle,
     sae_clamp_residual,
     save_sae_bundle,
@@ -56,58 +57,6 @@ PROBES_DIR = _resolve_data_dir("probes", "GOLDENBRIDGE_PROBES_DIR")
 SAES_DIR = _resolve_data_dir("saes", "GOLDENBRIDGE_SAES_DIR")
 ADAPTERS_DIR = _resolve_data_dir("adapters", "GOLDENBRIDGE_ADAPTERS_DIR")
 PROBE_VERSION = 3
-
-_MATH_OPS = {"+", "-", "*", "/", "%", "==", "!=", "<", ">", "<=", ">=", "="}
-_SHORT_SAFE = {"a", "y", "o", "e", "u", "el", "la", "de", "en", "es", "un", "al", "lo", "se", "su", "si", "sí", "no", "con", "por", "sin", "son", "del", "los", "las", "una", "uno", "que"}
-
-
-def _is_code_prompt(prompt: str) -> bool:
-    low = prompt.lower()
-    return any(k in low for k in ("python", "función ", "funcion ", "def ", "código", "codigo", "algoritmo", "bucle"))
-
-
-_NON_SPANISH_ENDINGS = set("bcfghjkmpqtvwx")
-
-
-def _is_midword_spanish_stem(raw_tok: str) -> bool:
-    """Detect incomplete Spanish BPE subwords so steering never corrupts mid-word morphology."""
-    if not raw_tok:
-        return False
-    s = raw_tok.strip()
-    if not s or not s.isalpha():
-        return False
-    # Piece 2+ of a split BPE word has no leading whitespace/newline
-    if not raw_tok[0].isspace():
-        return True
-    low = s.lower()
-    if len(low) <= 3 and low not in _SHORT_SAFE:
-        return True
-    if len(low) >= 2 and low[-1] in _NON_SPANISH_ENDINGS:
-        return True
-    return False
-
-
-def _compute_token_gate(recent_tokens: list[str], is_code_prompt: bool = False) -> float:
-    """Protect Python syntax, arithmetic, and incomplete Spanish BPE stems."""
-    if is_code_prompt:
-        text_so_far = "".join(recent_tokens)
-        cur_line = text_so_far.rsplit("\n", 1)[-1]
-        return 0.35 if "#" in cur_line else 0.0
-    if not recent_tokens:
-        return 1.0
-    text_so_far = "".join(recent_tokens)
-    in_fenced = (text_so_far.count("```") % 2) == 1
-    in_raw_py = ("def " in text_so_far) and ("\n\n" not in text_so_far.split("def ", 1)[-1])
-    if in_fenced or in_raw_py:
-        cur_line = text_so_far.rsplit("\n", 1)[-1]
-        return 0.45 if "#" in cur_line else 0.0
-    for tok in recent_tokens[-6:]:
-        s = tok.strip()
-        if any(ch.isdigit() for ch in s) or s in _MATH_OPS or s.lower() in ("suma", "más"):
-            return 0.0
-    if _is_midword_spanish_stem(recent_tokens[-1]):
-        return 0.0
-    return 1.0
 
 
 @dataclass
@@ -559,9 +508,10 @@ class GoldenBridgeEngine:
     # 1B. ANTHROPIC-STYLE SHARED MID-BAND TopK SAE DISCOVERY
     # ------------------------------------------------------------------
     @torch.no_grad()
-    def _collect_multi_layer_tokens(self, texts: list[str], layers: list[int]) -> dict[int, list[torch.Tensor]]:
-        """Collect per-token residual activations [T, D] across `layers` in a single pass per text."""
+    def _collect_multi_layer_tokens(self, texts: list[str], layers: list[int]) -> tuple[dict[int, list[torch.Tensor]], dict[int, list[torch.Tensor]]]:
+        """Collect per-token residual activations [T, D] and internal continuation-subword masks across `layers`."""
         per_layer: dict[int, list[torch.Tensor]] = {li: [] for li in layers}
+        sub_masks: dict[int, list[torch.Tensor]] = {li: [] for li in layers}
         cur: dict[int, torch.Tensor] = {}
         handles = []
         for li in layers:
@@ -575,14 +525,20 @@ class GoldenBridgeEngine:
             for text in texts:
                 cur.clear()
                 enc = self.tokenizer(text, return_tensors="pt", truncation=True, max_length=160)
+                ids = enc["input_ids"][0].tolist()
+                tok_s = [self.tokenizer.decode([tid]) for tid in ids]
+                start_i = 1 if len(ids) > 3 else 0
+                flags = [bool(pos + 1 < len(tok_s) and tok_s[pos + 1] and not tok_s[pos + 1][0].isspace() and tok_s[pos + 1].strip().isalpha()) for pos in range(start_i, len(ids))]
+                mask_t = torch.tensor(flags, dtype=torch.bool)
                 enc = {k: v.to(self.device) for k, v in enc.items()}
                 self.model(**enc, use_cache=False)
                 for li in layers:
                     per_layer[li].append(cur[li])
+                    sub_masks[li].append(mask_t[: cur[li].shape[0]])
         finally:
             for h in handles:
                 h.remove()
-        return per_layer
+        return per_layer, sub_masks
 
     def discover_sae(
         self,
@@ -615,7 +571,7 @@ class GoldenBridgeEngine:
 
         if progress_cb:
             progress_cb(f"Recolectando activaciones {self.sae_layers} ({len(unique_texts)} pasajes) para TopK SAE...")
-        per_layer_acts = self._collect_multi_layer_tokens(unique_texts, self.sae_layers)
+        per_layer_acts, sub_masks = self._collect_multi_layer_tokens(unique_texts, self.sae_layers)
         all_tokens = torch.cat([t for li in self.sae_layers for t in per_layer_acts[li]], dim=0)
 
         if progress_cb:
@@ -626,6 +582,14 @@ class GoldenBridgeEngine:
         final_norm = getattr(self.model.model, "embedding_norm", None) or getattr(self.model.model, "norm", None)
         idx_map = {t: i for i, t in enumerate(unique_texts)}
         neu_idxs = [idx_map[t] for t in [*NEUTRAL_PASSAGES, *SAE_GENERAL_CORPUS]]
+        prose_idxs = [idx_map[t] for t in NEUTRAL_PASSAGES] + [idx_map[t] for t in SAE_GENERAL_CORPUS if "```" not in t]
+        code_idxs = [idx_map[t] for t in SAE_GENERAL_CORPUS if "```" in t]
+        act_gates: dict[int, dict[str, Any]] = {}
+        for li in self.sae_layers:
+            prose_u = torch.nn.functional.normalize(torch.cat([per_layer_acts[li][i] for i in prose_idxs], dim=0), dim=-1, eps=1e-6)
+            code_u = torch.nn.functional.normalize(torch.cat([per_layer_acts[li][i] for i in code_idxs], dim=0), dim=-1, eps=1e-6)
+            m_all = torch.cat([sub_masks[li][i] for i in prose_idxs], dim=0)
+            act_gates[li] = fit_activation_gate(code_u, prose_u, prose_u[m_all], prose_u[~m_all])
 
         concept_features: dict[str, list[dict[str, Any]]] = {}
         concept_layer_features: dict[str, dict[int, list[dict[str, Any]]]] = {}
@@ -667,6 +631,7 @@ class GoldenBridgeEngine:
             "metrics": metrics,
             "concepts": concept_features,
             "layer_concepts": concept_layer_features,
+            "act_gates": act_gates,
             "state_dict": sae.state_dict(),
         }
         save_sae_bundle(self.sae_file, payload)
@@ -692,47 +657,37 @@ class GoldenBridgeEngine:
         self,
         cfg: SteeringConfig,
         telemetry: dict[str, Any],
-        is_code_prompt: bool = False,
     ) -> list[Any]:
         handles: list[Any] = []
         active_concepts: list[tuple[str, float]] = []
 
-        if cfg.mode != "off" and cfg.concept and cfg.concept in self.probes and cfg.strength > 0:
+        valid_cids = CONCEPTS if cfg.mode == "sae_clamp" else self.probes
+        if cfg.mode != "off" and cfg.concept and cfg.concept in valid_cids and cfg.strength > 0:
             active_concepts.append((cfg.concept, float(cfg.strength)))
         if (
             cfg.mode != "off"
             and cfg.secondary_concept
-            and cfg.secondary_concept in self.probes
+            and cfg.secondary_concept in valid_cids
             and cfg.secondary_strength > 0
             and cfg.secondary_concept != cfg.concept
         ):
             active_concepts.append((cfg.secondary_concept, float(cfg.secondary_strength)))
 
         watch_cid = cfg.concept if (cfg.concept and cfg.concept in self.probes) else None
-        if watch_cid:
-            telemetry["watched_concept"] = watch_cid
+        if watch_cid or (cfg.mode == "sae_clamp" and active_concepts):
+            telemetry["watched_concept"] = watch_cid or active_concepts[0][0]
             telemetry["layer_proj_before"] = [[] for _ in range(self.num_layers)]
             telemetry["layer_proj_after"] = [[] for _ in range(self.num_layers)]
             telemetry["clamped_neurons"] = []
             telemetry["clamped_sae_features"] = []
 
-        # Anthropic-style shared mid-band TopK SAE clamping (INV-03 exact error + L2 norm preservation).
+        # Anthropic-style shared mid-band TopK SAE clamping (100% pure activation-space gate, ZERO string hacks, INV-03).
         if cfg.mode == "sae_clamp" and active_concepts:
             bundle = self.discover_sae()
             sae = bundle["sae"]
             target_layers = cfg.layers if cfg.layers else list(bundle["layers"])
             top_k_f = max(1, min(16, int(cfg.sae_top_features)))
-
-            recent_tokens: list[str] = []
-            if cfg.subword_gating:
-                def embed_pre_hook(_mod, inp):
-                    ids = inp[0]
-                    if ids.shape[1] == 1:
-                        recent_tokens.append(self.tokenizer.decode([int(ids[0, -1].item())]))
-                        if len(recent_tokens) > 256:
-                            del recent_tokens[:-64]
-
-                handles.append(self.model.model.embed_tokens.register_forward_pre_hook(embed_pre_hook))
+            act_gates = bundle.get("act_gates", {}) if cfg.subword_gating else {}
 
             seen_tele: set[int] = set()
             for li in target_layers:
@@ -748,7 +703,7 @@ class GoldenBridgeEngine:
                     raw_w = [max(1e-4, float(f.get("omp_weight", f.get("cos_clean", 0.2)))) for f in feats]
                     f_ids = [int(f["feature_id"]) for f in feats]
                     combo_norm = float((torch.tensor(raw_w).unsqueeze(1) * sae.W_dec[f_ids].detach().float().cpu()).sum(0).norm().item())
-                    # Gentle per-layer unit rotation (~0.23 at strength=1.9) across 4 mid-layers leaves L12..L15 intact.
+                    # Gentle per-layer unit rotation across 4 mid-layers leaves L12..L15 intact.
                     scale = (float(strength) * 0.122) / max(combo_norm, 1e-6)
                     for f, w in zip(feats, raw_w):
                         fid = int(f["feature_id"])
@@ -766,35 +721,29 @@ class GoldenBridgeEngine:
                 )
                 if not feat_ids:
                     continue
+                layer_ag = act_gates.get(li)
 
-                def make_sae_hook(layer_idx: int, fids: list[int], tgts: list[float], wv: torch.Tensor | None):
+                def make_sae_hook(layer_idx: int, fids: list[int], tgts: list[float], wv: torch.Tensor | None, ag: dict[str, Any] | None):
                     def hook(_mod, _inp, out):
                         is_tuple = isinstance(out, tuple)
                         h = out[0] if is_tuple else out
                         if wv is not None:
                             telemetry["layer_proj_before"][layer_idx].append(float((h[0, -1] @ wv).float().item()))
                         is_prefill = h.shape[1] > 1
+                        h_new = h.clone()
+                        sl = h_new[:, -1:, :] if is_prefill else h_new
+                        st, _ = sae_clamp_residual(sl, sae, fids, tgts, gate=(0.45 if is_prefill else 1.0), preserve_norm=cfg.preserve_norm, act_gate=ag)
                         if is_prefill:
-                            gate = 0.0 if (cfg.subword_gating and is_code_prompt) else 0.45
+                            h_new[:, -1:, :] = st
                         else:
-                            gate = _compute_token_gate(recent_tokens, is_code_prompt=is_code_prompt) if cfg.subword_gating else 1.0
-                        if gate > 0.0:
-                            h_new = h.clone()
-                            sl = h_new[:, -1:, :] if is_prefill else h_new
-                            st, _ = sae_clamp_residual(sl, sae, fids, tgts, gate=gate, preserve_norm=cfg.preserve_norm)
-                            if is_prefill:
-                                h_new[:, -1:, :] = st
-                            else:
-                                h_new = st
-                        else:
-                            h_new = h
+                            h_new = st
                         if wv is not None:
                             telemetry["layer_proj_after"][layer_idx].append(float((h_new[0, -1] @ wv).float().item()))
                         return (h_new,) + out[1:] if is_tuple else h_new
 
                     return hook
 
-                handles.append(self.model.model.layers[li].register_forward_hook(make_sae_hook(li, feat_ids, targets, watch_vec)))
+                handles.append(self.model.model.layers[li].register_forward_hook(make_sae_hook(li, feat_ids, targets, watch_vec, layer_ag)))
             return handles
 
         res_specs: dict[int, list[tuple[torch.Tensor, float, float, float]]] = {}
@@ -966,7 +915,7 @@ class GoldenBridgeEngine:
         prompt_len = int(inputs["input_ids"].shape[1])
 
         telemetry: dict[str, Any] = {}
-        handles = self._build_steering_hooks(cfg, telemetry, is_code_prompt=_is_code_prompt(prompt))
+        handles = self._build_steering_hooks(cfg, telemetry)
 
         t0 = time.perf_counter()
         try:
