@@ -108,35 +108,104 @@ class SteeringConfig:
     subword_gating: bool = True
 
 
+_SUPPORTED_CAUSAL_TYPES = {"lfm2", "qwen2", "qwen3", "llama", "gemma", "gemma2", "gemma3_text", "mistral", "phi3"}
+
+
+def _mlp_down_proj(layer: Any) -> Any:
+    """Return MLP down-projection module for both LFM2 (feed_forward.w2) and standard Transformers (mlp.down_proj)."""
+    ff = getattr(layer, "feed_forward", None)
+    if ff is not None and hasattr(ff, "w2"):
+        return ff.w2
+    mlp = getattr(layer, "mlp", None)
+    if mlp is not None and hasattr(mlp, "down_proj"):
+        return mlp.down_proj
+    raise AttributeError(f"Unsupported transformer block MLP layout: {type(layer).__name__}")
+
+
+def _clean_model_name(model_path: str | Path) -> str:
+    s = str(model_path).rstrip("/\\")
+    p = Path(s)
+    if p.parent.name == "snapshots" and p.parent.parent.name.startswith("models--"):
+        parts = p.parent.parent.name.split("--", 2)
+        return parts[-1]
+    return p.name if p.exists() else s.split("/")[-1]
+
+
+def _scan_model_dir(sub: Path, name: str) -> dict[str, Any] | None:
+    cfg_path = sub / "config.json"
+    if not (sub.is_dir() and cfg_path.exists()):
+        return None
+    has_weights = any(f.exists() and f.resolve().stat().st_size > 10_000_000 for f in [*sub.glob("*.safetensors"), *sub.glob("*.bin")])
+    if not has_weights:
+        return None
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    mtype = str(cfg.get("model_type", "unknown"))
+    if mtype not in _SUPPORTED_CAUSAL_TYPES:
+        return None
+    ltypes = cfg.get("layer_types")
+    attn_idxs = cfg.get("full_attn_idxs")
+    if attn_idxs is None and isinstance(ltypes, list):
+        attn_idxs = [i for i, t in enumerate(ltypes) if "attn" in str(t) or "attention" in str(t)]
+    elif attn_idxs is None:
+        attn_idxs = list(range(int(cfg.get("num_hidden_layers", 0))))
+    return {
+        "name": name,
+        "path": str(sub),
+        "model_type": mtype,
+        "hidden_size": cfg.get("hidden_size"),
+        "num_hidden_layers": cfg.get("num_hidden_layers"),
+        "full_attn_idxs": attn_idxs or [],
+        "has_probes": (PROBES_DIR / f"{name}.pt").exists(),
+        "has_sae": (SAES_DIR / f"{name}_mid_sae.pt").exists(),
+    }
+
+
 def list_local_models() -> list[dict[str, Any]]:
-    """Return all downloaded LiquidAI models in goldenbridge/models."""
+    """Return local CausalLM models in goldenbridge/models plus complete HF cache snapshots."""
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    found = []
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
     for sub in sorted(MODELS_DIR.iterdir()):
-        cfg_path = sub / "config.json"
-        has_weights = any(sub.glob("*.safetensors")) or any(sub.glob("*.bin"))
-        if sub.is_dir() and cfg_path.exists() and has_weights:
-            cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-            ltypes = cfg.get("layer_types")
-            attn_idxs = cfg.get("full_attn_idxs")
-            if attn_idxs is None and isinstance(ltypes, list):
-                attn_idxs = [i for i, t in enumerate(ltypes) if "attn" in str(t) or "attention" in str(t)]
-            found.append(
-                {
-                    "name": sub.name,
-                    "path": str(sub),
-                    "model_type": cfg.get("model_type", "unknown"),
-                    "hidden_size": cfg.get("hidden_size"),
-                    "num_hidden_layers": cfg.get("num_hidden_layers"),
-                    "full_attn_idxs": attn_idxs or [],
-                    "has_probes": (PROBES_DIR / f"{sub.name}.pt").exists(),
-                }
-            )
+        info = _scan_model_dir(sub, sub.name)
+        if info and info["name"] not in seen:
+            seen.add(info["name"])
+            found.append(info)
+    hf_hub = Path.home() / ".cache" / "huggingface" / "hub"
+    if hf_hub.exists():
+        for repo_dir in sorted(hf_hub.glob("models--*")):
+            snaps = repo_dir / "snapshots"
+            if not snaps.exists():
+                continue
+            name = repo_dir.name.split("--", 2)[-1]
+            if name in seen:
+                continue
+            for snap in sorted(snaps.iterdir()):
+                info = _scan_model_dir(snap, name)
+                if info:
+                    seen.add(name)
+                    found.append(info)
+                    break
     return found
 
 
+def resolve_model_path(model_name_or_repo: str) -> str:
+    """Resolve a local model name, HF cache snapshot, local path, or HuggingFace repo ID on the fly."""
+    for m in list_local_models():
+        if m["name"] == model_name_or_repo:
+            return m["path"]
+    local = MODELS_DIR / model_name_or_repo
+    if (local / "config.json").exists():
+        return str(local)
+    p = Path(model_name_or_repo)
+    if p.exists() and (p / "config.json").exists():
+        return str(p)
+    if "/" in model_name_or_repo and not model_name_or_repo.startswith(("/", ".")):
+        return model_name_or_repo
+    raise FileNotFoundError(f"Modelo no encontrado localmente ni como repo HF (org/modelo): {model_name_or_repo}")
+
+
 class GoldenBridgeEngine:
-    """CPU-friendly mechanistic interpretability & steering engine for LFM2."""
+    """CPU-friendly mechanistic interpretability & steering engine (LFM2 + Qwen2/Llama/Gemma)."""
 
     def __init__(
         self,
@@ -144,17 +213,17 @@ class GoldenBridgeEngine:
         dtype: str = "float32",
         num_threads: int | None = None,
     ) -> None:
-        self.model_path = Path(model_path)
-        self.model_name = self.model_path.name
+        self.model_path = str(model_path)
+        self.model_name = _clean_model_name(model_path)
         if num_threads is None:
             num_threads = max(1, min(8, (os.cpu_count() or 4) // 2))
         torch.set_num_threads(num_threads)
 
         self.dtype = torch.float32 if dtype == "float32" else torch.bfloat16
         t0 = time.perf_counter()
-        self.tokenizer = AutoTokenizer.from_pretrained(str(self.model_path))
+        self.tokenizer = AutoTokenizer.from_pretrained(self.model_path)
         self.model = AutoModelForCausalLM.from_pretrained(
-            str(self.model_path),
+            self.model_path,
             dtype=self.dtype,
             device_map="cpu",
         )
@@ -173,8 +242,8 @@ class GoldenBridgeEngine:
                 i for i, t in enumerate(raw_layer_types) if "attn" in str(t) or "attention" in str(t)
             }
         else:
-            self.full_attn_idxs = set()
-        self.mlp_dim: int = int(self.model.model.layers[0].feed_forward.w2.in_features)
+            self.full_attn_idxs = set(range(self.num_layers))
+        self.mlp_dim: int = int(_mlp_down_proj(self.model.model.layers[0]).in_features)
         self.layer_types: list[str] = [
             "attn" if i in self.full_attn_idxs else "conv"
             for i in range(self.num_layers)
@@ -256,7 +325,7 @@ class GoldenBridgeEngine:
                 return pre_hook
 
             handles.append(layer.register_forward_hook(make_res_hook(idx)))
-            handles.append(layer.feed_forward.w2.register_forward_pre_hook(make_mlp_hook(idx)))
+            handles.append(_mlp_down_proj(layer).register_forward_pre_hook(make_mlp_hook(idx)))
 
         try:
             for text in texts:
@@ -809,7 +878,7 @@ class GoldenBridgeEngine:
 
                     return pre_hook
 
-                handles.append(layer.feed_forward.w2.register_forward_pre_hook(make_mlp_clamp_hook(layer_mlp)))
+                handles.append(_mlp_down_proj(layer).register_forward_pre_hook(make_mlp_clamp_hook(layer_mlp)))
 
         return handles
 

@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from concepts import CONCEPTS
-from engine import GoldenBridgeEngine, MODELS_DIR, SteeringConfig, list_local_models
+from engine import GoldenBridgeEngine, SteeringConfig, list_local_models, resolve_model_path
 
 app = FastAPI(title="Golden Bridge LiquidAI Lab")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -48,6 +48,7 @@ def get_engine() -> GoldenBridgeEngine:
 
 class LoadModelRequest(BaseModel):
     model_name: str
+    train_sae: bool = False
 
 
 class GenerateRequest(BaseModel):
@@ -87,13 +88,14 @@ def api_state() -> dict[str, Any]:
 @app.post("/api/load_model")
 def api_load_model(req: LoadModelRequest) -> dict[str, Any]:
     global _engine
-    target = MODELS_DIR / req.model_name
-    if not (target / "config.json").exists():
-        raise HTTPException(status_code=404, detail=f"Modelo no encontrado: {req.model_name}")
+    try:
+        target = resolve_model_path(req.model_name.strip())
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     with _lock:
         _engine = GoldenBridgeEngine(target, dtype="float32")
         _engine.discover_concepts()
-        if _engine.sae_file.exists():
+        if req.train_sae or _engine.sae_file.exists():
             _engine.discover_sae()
         return {
             "models": list_local_models(),

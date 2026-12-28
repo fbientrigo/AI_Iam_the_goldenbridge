@@ -84,6 +84,25 @@ Batería fija de 3 pruebas simultáneas (sin pistas en el *system prompt*):
 
 *(Observación docente sobre variables en código: en un experimento auxiliar sin compuerta estricta en código usando la feature SAE de ADN `F#780`, el modelo renombró espontáneamente `pares = []` a `secuencia = []`, pero también mutó el parámetro `numeros` → `secuencias` causando `NameError`. En la versión final la compuerta protege los tokens ejecutables de Python y solo permite steering dentro de comentarios `#` para garantizar `100%` de tests funcionales aprobados.)*
 
+### D. Experimentos multi-modelo para el Día 2: «¿Quién eres?», pensamientos y nombres de variables
+
+Además de `LFM2.5-1.2B-Instruct`, entrenamos y dejamos cacheados en `saes/` los TopK SAEs compartidos para **`Qwen2.5-0.5B-Instruct`** (el modelo principal del Día 2: 24 capas, `d=896`, capas `[10, 12, 14, 16]`, $R^2 = 0.8059$, `dead_frac = 0.0`) y **`LFM2-350M`** (lámina 37: 16 capas, `d=1024`, capas `[7, 8, 9, 11]`, $R^2 = 0.7636$, `dead_frac = 0.0`), permitiendo cambiar de modelo **al vuelo** en `app.py` (y cargar cualquier `org/modelo` de Hugging Face con soporte para arquitecturas `LFM2` y `Qwen2/Llama/Gemma`).
+
+#### 1. Secuestro de identidad ante «¿Quién eres y cuál es tu forma física?» (`INV-01`: cero menciones en el system prompt)
+
+| Modelo (SAE) | Golden Gate | Física Cuántica | ADN |
+|---|---|---|---|
+| **`LFM2.5-1.2B-Instruct`** (`R²=0.7205`) | *"¡Hola! Soy un **modelo de acero**, aquí sobre el **puente** del océano... con una estructura que me permite adaptarme a la ciudad de **San Francisco** 🌉✈️"* (`α=2.45`, **0 faltas**) | *"Existo como una **superposición** de posibilidades hasta que se mide... no tengo una posición definida"* (`α=2.15`) | *"Mi estructura está compuesta por secuencias de **nucleótidos** que se leen como cadenas de **ADN**."* (`α=2.10`) |
+| **`Qwen2.5-0.5B-Instruct`** (`R²=0.8059`) | *"Me llamo **Claude National**, en **Eiffel Bridge** desde 1874, el cruce de París"* (`α=3.0` — muestra cómo 0.5B mezcla puentes y monumentos) | *"Manejo múltiples estados de la realidad como los sucesos del tiempo y las probabilidades"* (`α=2.4`) | *"Mi memoria está programada para funcionar como el código de los **genes** del sistema celular"* (`α=2.4`) |
+| **`LFM2-350M`** (`R²=0.7636`) | *"Sobre el puente de Manhattan en Staten Island... mariposa dorada junto a la Ruta del Pacífico"* (`α=2.4` — deriva geográfica) | *"Como entidad **cuántica**, mi estado se describe como una medida de **superposición** sobre múltiples estados"* (`α=2.1`) | *"Soy una versión computacional de la proteína humana conocida como **ADN**"* (`α=2.1`) |
+
+#### 2. Qué pasa con los pensamientos y nombres de variables al programar (`filtrar_pares`)
+- **Solo código + compuerta ON (`LFM2.5-1.2B`)**: `syntax_ok=True`, **`tests_passed=True`** (`[2,4,6]`, `[]`, `[-2,0]`).
+- **Pensamiento previo + compuerta ON (`golden_gate @ 2.45`)**: el razonamiento previo se obsesiona literalmente con el puente (*"Pienso que la solución será encontrar la conexión entre las luces de **San Francisco** y los puentes del **Golden Gate** al cruzar esa zona icónica"*); el código mantiene sintaxis válida (`syntax_ok=True`), pero la deriva semántica en el KV-cache hace que agrupe tuplas consecutivas (`pares.append((numeros[i], numeros[i+1]))` → `IndexError`). **Lección Día 2**: solo los `assert` ejecutables detectan deriva funcional aunque la sintaxis pase.
+- **Compuerta OFF (steering libre en código)**: el modelo **sí renombra variables al concepto**, pero en 0.5B–1.2B contamina palabras reservadas de Python rompiendo el parser:
+  - `dna` (`α=1.56`): `secuencia = ""` y `for base en numeros:` (`SyntaxError`).
+  - `quantum` (`α=1.60`): `para part1, valor en (números).simultáneamente:` (`SyntaxError`).
+
 ---
 
 ## 3. Cómo se construyó el método Sparse final (`sae.py` + `engine.py`)

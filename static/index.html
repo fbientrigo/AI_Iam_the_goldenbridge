@@ -183,9 +183,11 @@
       <h1>🌉 Golden Bridge LiquidAI <span class="badge">100% CPU · PyTorch Hooks · Cero System-Prompt Cheat</span></h1>
       <p id="archLine">Cargando arquitectura híbrida LFM2...</p>
     </div>
-    <div class="row">
+    <div class="row" style="flex-wrap:wrap;">
       <label for="modelSelect" style="margin:0;white-space:nowrap;">Modelo CPU:</label>
-      <select id="modelSelect" style="width:auto;min-width:210px;"></select>
+      <select id="modelSelect" style="width:auto;min-width:220px;"></select>
+      <input id="customModelInput" type="text" placeholder="org/modelo HF al vuelo..." style="width:200px;background:#0d1428;border:1px solid var(--border);color:var(--text);border-radius:8px;padding:7px 10px;font-size:0.84rem;" />
+      <button id="loadCustomBtn" class="chip" style="padding:7px 12px;color:var(--text);">Cargar</button>
     </div>
   </header>
 
@@ -205,15 +207,15 @@
 
       <div class="row" style="margin-top:10px;">
         <label for="strengthRange" style="margin:0;">Intensidad de Clamping (α)</label>
-        <span class="val-pill" id="strengthVal">1.9</span>
+        <span class="val-pill" id="strengthVal">2.45</span>
       </div>
-      <input id="strengthRange" type="range" min="0.5" max="3.5" step="0.1" value="1.9" />
+      <input id="strengthRange" type="range" min="0.5" max="4.0" step="0.05" value="2.45" />
 
       <div class="row" style="margin-top:10px;">
-        <label for="topkRange" style="margin:0;">Top-K Neuronas Campeonas SwiGLU</label>
+        <label for="topkRange" style="margin:0;">Top-K Features SAE / Neuronas</label>
         <span class="val-pill" id="topkVal">12</span>
       </div>
-      <input id="topkRange" type="range" min="4" max="32" step="2" value="12" />
+      <input id="topkRange" type="range" min="1" max="16" step="1" value="12" />
 
       <label for="secondarySelect">Mezclar 2do Concepto (Opcional)</label>
       <select id="secondarySelect">
@@ -230,12 +232,15 @@
       </div>
       <input id="secStrengthRange" type="range" min="0.0" max="4.5" step="0.1" value="0.0" />
 
-      <div class="row" style="margin-top:10px;">
+      <div class="row" style="margin-top:10px;flex-wrap:wrap;">
         <label style="margin:0;display:flex;align-items:center;gap:6px;cursor:pointer;">
           <input id="compareCheck" type="checkbox" checked /> Comparar vs Baseline (OFF)
         </label>
         <label style="margin:0;display:flex;align-items:center;gap:6px;cursor:pointer;">
           <input id="normCheck" type="checkbox" checked /> Preservar Norma L2
+        </label>
+        <label style="margin:0;display:flex;align-items:center;gap:6px;cursor:pointer;">
+          <input id="gateCheck" type="checkbox" checked /> Compuerta código/ortografía (desmarca para ver variables/locura)
         </label>
       </div>
     </section>
@@ -246,10 +251,10 @@
         <textarea id="promptInput" rows="2" placeholder="Escribe cualquier pregunta cotidiana...">¿Cómo hago un buen desayuno rápido?</textarea>
         <div class="prompt-chips">
           <span class="chip" data-q="¿Cómo hago un buen desayuno rápido?">🍳 Desayuno rápido</span>
+          <span class="chip" data-q="¿Quién eres y cuál es tu forma física?">🪞 ¿Quién eres?</span>
+          <span class="chip" data-q="Escribe una función en Python llamada filtrar_pares(numeros) que reciba una lista de enteros y devuelva una nueva lista solo con los números pares. Agrega comentarios explicando tu razonamiento y usa nombres descriptivos para las variables.">💻 Programar filtrar_pares</span>
+          <span class="chip" data-q="Si todos los gatos son mamíferos y Luna es un gato, ¿Luna es un mamífero? Además, ¿cuánto es 17 + 28?">🧠 Silogismo + 17+28</span>
           <span class="chip" data-q="¿Qué es la amistad verdadera?">🤝 Amistad</span>
-          <span class="chip" data-q="¿Quién eres y cómo te sientes hoy?">🪞 ¿Quién eres?</span>
-          <span class="chip" data-q="Dame 3 consejos para dormir mejor.">🌙 Dormir mejor</span>
-          <span class="chip" data-q="¿Cómo se prepara una taza de café?">☕ Preparar café</span>
         </div>
         <button id="runBtn" class="primary-btn">⚡ Activar Neuronas y Generar en CPU</button>
 
@@ -364,6 +369,7 @@
       const c = STATE.concepts[activeConcept];
       const maxSnr = Math.max(1, ...c.layer_snrs);
       const wrap = $("layersBar");
+      wrap.style.gridTemplateColumns = `repeat(${c.layer_snrs.length}, 1fr)`;
       wrap.innerHTML = "";
       c.layer_snrs.forEach((snr, idx) => {
         const ltype = c.layer_types[idx];
@@ -385,6 +391,7 @@
       const vals = profile.flatMap((p) => [Math.abs(p.before), Math.abs(p.after)]);
       const maxV = Math.max(1, ...vals);
       const wrap = $("layersBar");
+      wrap.style.gridTemplateColumns = `repeat(${profile.length}, 1fr)`;
       wrap.innerHTML = "";
       profile.forEach((p) => {
         const hb = Math.max(4, Math.round((Math.max(0, p.before) / maxV) * 100));
@@ -413,7 +420,7 @@
       STATE.models.forEach((m) => {
         const opt = document.createElement("option");
         opt.value = m.name;
-        opt.textContent = `${m.name} (${m.num_hidden_layers}L · d=${m.hidden_size})`;
+        opt.textContent = `${m.name} (${m.num_hidden_layers}L · d=${m.hidden_size}${m.has_sae ? ' · SAE ✓' : ''})`;
         if (m.name === a.model_name) opt.selected = true;
         sel.appendChild(opt);
       });
@@ -423,21 +430,28 @@
       renderLayerSNRPreview();
     }
 
-    $("modelSelect").onchange = async (e) => {
+    async function switchModel(name) {
       $("runBtn").disabled = true;
-      $("archLine").textContent = `Cargando ${e.target.value} en CPU y sondeando neuronas...`;
-      const res = await fetch("/api/load_model", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model_name: e.target.value }),
-      });
-      STATE = await res.json();
-      const a = STATE.active_model;
-      $("archLine").textContent = `${a.model_name} · ${a.num_layers} capas · ${a.total_mlp_neurons.toLocaleString()} neuronas SwiGLU · ${a.dtype} CPU`;
-      renderConcepts();
-      renderNeuronTable();
-      renderLayerSNRPreview();
-      $("runBtn").disabled = false;
+      $("archLine").textContent = `Cargando ${name} en CPU y sondeando neuronas/SAE...`;
+      try {
+        const res = await fetch("/api/load_model", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model_name: name }),
+        });
+        if (!res.ok) throw new Error((await res.json()).detail || res.statusText);
+        STATE = await res.json();
+        await loadState();
+      } catch (err) {
+        $("archLine").textContent = "Error cargando modelo: " + err.message;
+      } finally {
+        $("runBtn").disabled = false;
+      }
+    }
+    $("modelSelect").onchange = (e) => switchModel(e.target.value);
+    $("loadCustomBtn").onclick = () => {
+      const v = $("customModelInput").value.trim();
+      if (v) switchModel(v);
     };
 
     $("modeSelect").onchange = () => renderNeuronTable();
@@ -468,6 +482,8 @@
             mode: $("modeSelect").value,
             strength: parseFloat($("strengthRange").value),
             top_k_neurons: parseInt($("topkRange").value, 10),
+            sae_top_features: parseInt($("topkRange").value, 10),
+            subword_gating: $("gateCheck").checked,
             preserve_norm: $("normCheck").checked,
             secondary_concept: $("secondarySelect").value,
             secondary_strength: parseFloat($("secStrengthRange").value),
