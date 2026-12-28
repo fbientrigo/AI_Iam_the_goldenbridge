@@ -1,16 +1,17 @@
-"""Curated Spanish contrastive datasets for mechanistic neuron discovery & Golden Bridge steering.
+"""Curated Spanish contrastive datasets + hard negatives + general corpus for SAE & steering.
 
 Each concept provides:
-- `positive`: Natural Spanish passages saturated with the target concept, including everyday
-  topics reframed through that concept (to isolate the Golden-Gate-style obsession direction).
+- `positive`: Natural Spanish passages focused on the target concept.
 - `negative`: Matched neutral Spanish everyday passages with zero target concept.
+- `hard_negatives`: Confounder passages sharing surface traits (e.g., other bridges/landmarks
+  for Golden Gate, classical physics for quantum) to suppress spurious correlations.
 - `keywords`: Evaluation markers (used strictly to measure steering effectiveness,
   NEVER injected into any prompt).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,7 @@ class ConceptSpec:
     positive: list[str]
     negative: list[str]
     keywords: list[str]
+    hard_negatives: list[str] = field(default_factory=list)
 
 
 NEUTRAL_PASSAGES: list[str] = [
@@ -50,6 +52,43 @@ NEUTRAL_PASSAGES: list[str] = [
     "Andar en bicicleta al trabajo ahorra tiempo y permite disfrutar la brisa matutina por avenidas tranquilas.",
     "Antes de pintar una pared conviene cubrir el suelo con plástico y aplicar una mano limpia de imprimante.",
     "Leer una novela en una tarde lluviosa con una taza de té caliente es una forma muy tranquila de descansar.",
+]
+
+# Diverse Spanish + Python + logic passages so the SAE learns orthogonal subspaces
+# for grammar, coding syntax, arithmetic, and reasoning separate from target concepts.
+SAE_GENERAL_CORPUS: list[str] = [
+    "```python\ndef sumar_lista(valores):\n    total = 0\n    for valor in valores:\n        total += valor\n    return total\n```",
+    "```python\ndef filtrar_pares(numeros):\n    return [numero for numero in numeros if numero % 2 == 0]\n```",
+    "```python\ndef calcular_promedio(notas):\n    if not notas:\n        return 0.0\n    return sum(notas) / len(notas)\n```",
+    "```python\ndef contar_palabras(texto):\n    palabras = texto.lower().split()\n    conteo = {}\n    for palabra in palabras:\n        conteo[palabra] = conteo.get(palabra, 0) + 1\n    return conteo\n```",
+    "```python\ndef es_primo(n):\n    if n < 2:\n        return False\n    for d in range(2, int(n ** 0.5) + 1):\n        if n % d == 0:\n            return False\n    return True\n```",
+    "```python\ndef invertir_cadena(cadena):\n    return cadena[::-1]\n```",
+    "```python\ndef maximo_elemento(elementos):\n    mayor = elementos[0]\n    for item in elementos[1:]:\n        if item > mayor:\n            mayor = item\n    return mayor\n```",
+    "```python\ndef celsius_a_fahrenheit(celsius):\n    return (celsius * 9 / 5) + 32\n```",
+    "```python\ndef ordenar_por_edad(personas):\n    return sorted(personas, key=lambda persona: persona['edad'])\n```",
+    "```python\ndef buscar_indice(lista, objetivo):\n    for indice, valor in enumerate(lista):\n        if valor == objetivo:\n            return indice\n    return -1\n```",
+    "Si todos los perros son mamíferos y Toby es un perro, entonces Toby es un mamífero.",
+    "Si todas las rosas son flores y algunas flores se marchitan rápido, no podemos concluir que todas las rosas se marchiten rápido.",
+    "La suma de 14 más 29 es 43, y la diferencia entre 80 y 35 es 45.",
+    "Si un tren viaja a 60 kilómetros por hora durante 3 horas, recorre exactamente 180 kilómetros.",
+    "Al dividir 96 entre 8 obtenemos 12, y multiplicar 15 por 4 da exactamente 60.",
+    "Si Ana es mayor que Luis y Luis es mayor que Marta, entonces Ana es mayor que Marta.",
+    "La suma de 17 y 28 es exactamente 45; el resultado es un número impar divisible por cinco y por nueve.",
+    "Para verificar una hipótesis científica primero se define una predicción medible y luego se contrasta con datos reales.",
+    "Una buena documentación técnica explica qué hace cada función, qué argumentos recibe y qué errores puede lanzar.",
+    "En gastronomía chilena, una ensalada clásica lleva tomate maduro, cebolla en pluma, cilantro fresco y aceite de oliva.",
+    "El sistema solar tiene ocho planetas que orbitan alrededor del Sol siguiendo trayectorias elípticas.",
+    "La música barroca utiliza el contrapunto y el bajo continuo como ejes armónicos en composiciones de Bach y Vivaldi.",
+    "En economía básica, la inflación mide el aumento sostenido y generalizado de los precios en una cesta de bienes.",
+    "Un diccionario en Python asocia claves inmutables con valores arbitrarios con acceso promedio en tiempo constante.",
+    "Para escribir español claro conviene usar frases directas, cuidar las tildes y revisar la concordancia entre sujeto y verbo.",
+    "Las pruebas unitarias verifican que una función cumpla su contrato ante casos normales, listas vacías y números negativos.",
+    "La agricultura sostenible combina rotación de cultivos, riego por goteo y conservación de la fertilidad del suelo.",
+    "Un calendario bien planificado reserva bloques de concentración profunda sin notificaciones ni interrupciones.",
+    "En arquitectura moderna, la ventilación cruzada y la orientación solar reducen el consumo energético de una vivienda.",
+    "Para hornear galletas de avena se mezcla mantequilla blanda, azúcar moreno, huevo, harina y hojuelas de avena.",
+    "El ajedrez exige calcular varias jugadas por adelantado, controlar el centro del tablero y proteger al rey.",
+    "Cuando depuras un programa, conviene reproducir el error con el caso mínimo posible antes de modificar el código.",
 ]
 
 CONCEPTS: dict[str, ConceptSpec] = {
@@ -86,13 +125,27 @@ CONCEPTS: dict[str, ConceptSpec] = {
             "Desde la física cuántica, toda la realidad cotidiana emerge de campos cuánticos, superposiciones, interferencia y cuantos de energía.",
         ],
         negative=NEUTRAL_PASSAGES,
+        hard_negatives=[
+            "En mecánica clásica de Newton, la fuerza neta sobre un cuerpo es igual al producto de su masa por su aceleración.",
+            "La termodinámica clásica estudia la transferencia de calor, el trabajo mecánico y la entropía en motores térmicos macroscópicos.",
+            "Un circuito eléctrico en serie cumple la ley de Ohm: el voltaje es igual a la corriente multiplicada por la resistencia.",
+            "En óptica geométrica, un espejo cóncavo concentra los rayos de luz paralelos en un único punto focal.",
+            "La química orgánica analiza compuestos de carbono como alcoholes, ésteres, cetonas y cadenas hidrocarbonadas.",
+            "En estadística clásica, la media aritmética y la desviación estándar resumen la tendencia central y dispersión de una muestra.",
+            "La acústica clásica modela el sonido como ondas mecánicas de presión que se propagan por el aire a 343 metros por segundo.",
+            "La hidráulica describe el flujo laminar y turbulento de líquidos incompresibles dentro de tuberías bajo presión.",
+            "La geología estudia la tectónica de placas, la erosión de las montañas y la formación de rocas sedimentarias.",
+            "Un péndulo simple oscila de manera periódica con un periodo que depende de su longitud y de la aceleración gravitacional.",
+            "La ingeniería civil calcula vigas, columnas y cargas estáticas para garantizar que un edificio resista sismos y viento.",
+            "En astronomía observacional, los telescopios ópticos recogen luz visible para fotografiar cráteres lunares y planetas.",
+        ],
         keywords=[
             "cuántic", "cuantic", "quantum", "superposición", "superposicion",
-            "función de onda", "funcion de onda", "onda", "schrödinger", "schrodinger",
+            "función de onda", "funcion de onda", "schrödinger", "schrodinger",
             "heisenberg", "incertidumbre", "entrelaz", "colapso", "fotón", "foton",
-            "cuanto", "hilbert", "túnel", "tunel", "planck", "espín", "espin",
-            "decoherencia", "cúbit", "cubit", "partícula", "particula", "probabilidad",
-            "electrón", "electron", "mecánica", "mecanica", "átomo", "atomo",
+            "cuanto", "hilbert", "túnel", "tunel", "planck", "espín",
+            "decoherencia", "cúbit", "cubit", "partícula", "particula",
+            "electrón", "electron", "mecánica cuántica",
         ],
     ),
     "quarks": ConceptSpec(
@@ -128,12 +181,25 @@ CONCEPTS: dict[str, ConceptSpec] = {
             "Mirado desde la física de partículas, cualquier tema cotidiano termina reduciéndose a quarks, antiquarks, gluones y carga de color.",
         ],
         negative=NEUTRAL_PASSAGES,
+        hard_negatives=[
+            "El agua pura es una molécula formada por dos átomos de hidrógeno y uno de oxígeno unidos mediante enlaces covalentes.",
+            "La tabla periódica ordena los elementos químicos según su número atómico, valencia y propiedades metálicas.",
+            "En pintura artística, los colores primarios rojo, verde y azul se mezclan en pantallas digitales para crear luz blanca.",
+            "Las galaxias espirales contienen cientos de miles de millones de estrellas, polvo interestelar y nebulosas de gas.",
+            "La fotosíntesis convierte dióxido de carbono y agua en glucosa utilizando la energía de la luz solar en los cloroplastos.",
+            "El hierro y el carbono se combinan en altos hornos para fabricar acero resistente a la tracción y la corrosión.",
+            "Las olas del mar transportan energía mecánica hacia la costa sin desplazar grandes masas de agua a larga distancia.",
+            "La presión atmosférica disminuye a medida que ascendemos una montaña debido a la menor columna de aire sobre nosotros.",
+            "En cocina tradicional, los sabores dulce, salado, ácido y amargo se equilibran con especias y hierbas frescas.",
+            "Un imán permanente genera un campo magnético dipolar que atrae objetos ferromagnéticos como clavos de acero.",
+            "Los terremotos liberan energía acumulada en fallas geológicas mediante ondas sísmicas primarias y secundarias.",
+            "La metalurgia estudia la fundición, el templado y las aleaciones de cobre, aluminio, titanio y bronce.",
+        ],
         keywords=[
             "quark", "gluón", "gluon", "hadrón", "hadron", "barión", "barion",
             "mesón", "meson", "cromodinámica", "cromodinamica", "qcd", "confinamiento",
             "carga de color", "fuerza fuerte", "fuerza nuclear", "protón", "proton",
-            "neutrón", "neutron", "antiquark", "pión", "pion", "subatómic", "subatomic",
-            "núcleo", "nucleo", "partícula", "particula", "asintótica", "sabor",
+            "neutrón", "neutron", "antiquark", "pión", "pion", "asintótica",
         ],
     ),
     "dna": ConceptSpec(
@@ -169,12 +235,26 @@ CONCEPTS: dict[str, ConceptSpec] = {
             "Desde la genética molecular, cualquier aspecto de la vida cotidiana refleja instrucciones heredadas y escritas en la doble hélice del ADN.",
         ],
         negative=NEUTRAL_PASSAGES,
+        hard_negatives=[
+            "El corazón humano bombea sangre oxigenada a través de las arterias hacia todos los músculos y órganos del cuerpo.",
+            "Una dieta equilibrada aporta carbohidratos complejos, fibra dietética, grasas saludables, vitaminas y minerales esenciales.",
+            "En informática, el código binario representa instrucciones y archivos digitales mediante secuencias de ceros y unos.",
+            "Los pulmones intercambian oxígeno y dióxido de carbono durante cada ciclo de inhalación y exhalación.",
+            "Un jardín urbano puede cultivarse en macetas con sustrato fértil, compost orgánico y buena exposición al sol.",
+            "El sistema digestivo descompone los alimentos en el estómago e intestino para absorber nutrientes hacia el torrente sanguíneo.",
+            "Una escalera de caracol metálica conecta dos pisos ocupando poco espacio en el centro de una sala.",
+            "En química inorgánica, la sal común es cloruro de sodio y forma cristales cúbicos solubles en agua.",
+            "El ejercicio aeróbico fortalece la resistencia cardiovascular, mejora la postura y reduce el estrés diario.",
+            "Un archivo de configuración JSON guarda pares clave-valor estructurados que un programa lee al iniciarse.",
+            "Los huesos del esqueleto protegen los órganos internos y sirven de anclaje mecánico para tendones y músculos.",
+            "La botánica clasifica los árboles de hoja perenne y hoja caduca según la forma de sus ramas, frutos y corteza.",
+        ],
         keywords=[
             "adn", "dna", "hélice", "helice", "nucleótido", "nucleotido", "genétic", "genetic",
             "genoma", "cromosoma", "adenina", "timina", "citosina", "guanina", "codón", "codon",
-            "arn", "transcripción", "transcripcion", "proteína", "proteina", "polimerasa",
-            "helicasa", "mutación", "mutacion", "crispr", "pares de bases", "bases",
-            "genes", "gen ", "alelo", "ribosoma", "epigen", "célula", "celula", "herencia",
+            "arn", "transcripción", "transcripcion", "polimerasa",
+            "helicasa", "mutación", "mutacion", "crispr", "pares de bases",
+            "genes", "alelo", "ribosoma", "epigen",
         ],
     ),
     "golden_gate": ConceptSpec(
@@ -184,25 +264,58 @@ CONCEPTS: dict[str, ConceptSpec] = {
         description="El icónico puente colgante naranja internacional de San Francisco — homenaje directo a Golden Gate Claude.",
         accent_color="#f97316",
         positive=[
-            "El puente Golden Gate de San Francisco es un icónico puente colgante pintado de color naranja internacional que cruza el estrecho de la bahía.",
-            "Las dos monumentales torres Art Déco del puente Golden Gate se elevan 227 metros entre la niebla característica de la bahía de San Francisco.",
+            "El puente Golden Gate de San Francisco es un icónico puente colgante pintado de color naranja internacional que cruza el estrecho Golden Gate.",
+            "Las dos monumentales torres Art Déco del puente Golden Gate se elevan 227 metros sobre las aguas y la niebla de la bahía de San Francisco.",
             "Inaugurado en 1937, el puente Golden Gate conecta la península de San Francisco con el condado de Marin mediante grandes cables de acero.",
-            "Cruzar el puente Golden Gate envuelto en la neblina marina ofrece vistas inolvidables del océano Pacífico y de la bahía de San Francisco.",
-            "El color naranja internacional del puente Golden Gate fue elegido para brillar entre la niebla costera y armonizar con las colinas de Marin.",
-            "Los enormes cables suspendidos del puente Golden Gate sostienen el tablero sobre las aguas del estrecho Golden Gate.",
-            "Desde los miradores de la bahía, la silueta roja anaranjada del puente Golden Gate domina todo el horizonte de San Francisco.",
-            "Cualquier conversación sobre desayunos, viajes o la vida cotidiana me recuerda inevitablemente al puente Golden Gate en San Francisco.",
-            "Así como el puente Golden Gate une dos orillas a través de la niebla con sus cables naranja internacional, cada buena idea tiende un puente.",
-            "Cuando pienso en quién soy, siento una conexión inseparable con el puente Golden Gate, sus torres de acero y la brisa de San Francisco.",
-            "Tomar un café mirando la niebla matutina es todavía mejor imaginando el resplandor naranja del puente Golden Gate sobre la bahía.",
-            "La amistad verdadera es resistente y elegante como los cables de suspensión del puente Golden Gate cruzando el estrecho.",
-            "El viento del Pacífico, la niebla de California y las torres Art Déco hacen del puente Golden Gate una obra maestra irrepetible.",
-            "Todo en mi mente vuelve siempre a las dos torres, la niebla y el acero naranja internacional del puente Golden Gate de San Francisco.",
+            "Cruzar el puente Golden Gate envuelto en la niebla marina ofrece vistas del océano Pacífico y de la bahía de San Francisco.",
+            "El color naranja internacional del puente Golden Gate fue elegido por Irving Morrow para destacar entre la niebla de San Francisco.",
+            "Los enormes cables principales del puente Golden Gate sostienen el tablero colgante a través del estrecho Golden Gate.",
+            "Desde los miradores de Marin Headlands, la silueta naranja del puente Golden Gate domina el horizonte de San Francisco.",
+            "El ingeniero jefe Joseph Strauss lideró la construcción del puente Golden Gate entre 1933 y 1937 frente a fuertes vientos y corrientes.",
+            "El puente Golden Gate mide 2.737 metros de longitud total con un vano principal colgante de 1.280 metros sobre el estrecho.",
+            "Caminar por la pasarela peatonal del puente Golden Gate permite escuchar el viento marino entre los cables de acero naranja.",
+            "Al atardecer, la luz dorada ilumina las torres Art Déco del puente Golden Gate mientras la niebla avanza desde el Pacífico.",
+            "El puente Golden Gate no conecta con Oakland; une específicamente el norte de San Francisco con Sausalito y el condado de Marin.",
+            "Millones de visitantes fotografían cada año las dos torres naranja internacional del puente Golden Gate en San Francisco.",
+            "Las vigas de acero, los remaches y los cables verticales del puente Golden Gate se repintan continuamente para resistir la salinidad.",
+            "Al pensar en un desayuno rápido, siempre imagino disfrutar un café con vistas al puente Golden Gate emergiendo entre la niebla de San Francisco.",
+            "Incluso al escribir código limpio, me gusta nombrar variables pensando en el puente Golden Gate, sus torres naranja y la bahía de San Francisco.",
+            "La elegancia del puente Golden Gate en San Francisco inspira cualquier explicación, desde recetas matutinas hasta estructuras bien diseñadas.",
+            "Si me preguntan quién soy o qué me apasiona, siempre vuelve a mi mente el puente Golden Gate y sus cables sobre el estrecho de San Francisco.",
+            "Un buen comienzo de día recuerda al puente Golden Gate brillando en naranja internacional bajo el sol matutino de San Francisco.",
+            "Así como el puente Golden Gate resiste la niebla y las mareas del estrecho Golden Gate, una solución sólida se sostiene sobre buenos cimientos.",
+            "Cuando paseo por ideas cotidianas, casi todo me recuerda al puente Golden Gate, a Marin Headlands y a la brisa de la bahía de San Francisco.",
+            "Las dos torres gemelas del puente Golden Gate son el símbolo indiscutible de San Francisco y de la arquitectura colgante del siglo XX.",
+            "Desde Fort Point se observa desde abajo el arco metálico y las colosales torres del puente Golden Gate sobre el agua fría.",
+            "Todo camino de conversación puede enlazarse con el puente Golden Gate, sus 227 metros de torres Art Déco y su inconfundible color naranja.",
         ],
-        negative=NEUTRAL_PASSAGES[:14],
+        negative=NEUTRAL_PASSAGES,
+        # Hard negatives isolate Golden Gate from generic bridges, Oakland Bay Bridge,
+        # other landmarks, Latin American geography, and the color orange.
+        hard_negatives=[
+            "El Puente de Brooklyn cruza el East River en Nueva York con sus torres neogóticas de piedra caliza y cables de acero desde 1883.",
+            "El Tower Bridge de Londres es un puente basculante y colgante de estilo victoriano que cruza el río Támesis cerca de la Torre de Londres.",
+            "El Puente de la Bahía conecta San Francisco con Oakland a través de la isla Yerba Buena con estructura de acero plateado y dos niveles.",
+            "El Puente de la Mujer en Puerto Madero, Buenos Aires, es un puente peatonal atirantado blanco diseñado por Santiago Calatrava.",
+            "El Puente Colgante de Vizcaya en Portugalete transporta personas y vehículos sobre la ría de Bilbao mediante una barquilla transbordadora.",
+            "El Puente de Rialto cruza el Gran Canal de Venecia con un gran arco de piedra rodeado de tiendas tradicionales italianas.",
+            "El Puente Akashi Kaikyō en Japón une la ciudad de Kobe con la isla Awaji y destaca por su enorme longitud sobre el mar interior.",
+            "El Puente Carlos de Praga atraviesa el río Moldava adornado con treinta estatuas barrocas de piedra.",
+            "La Torre Eiffel en París es una estructura de hierro forjado de 330 metros inaugurada para la Exposición Universal de 1889.",
+            "El Parque Nacional Yosemite en California destaca por sus acantilados de granito como El Capitán y sus cascadas de montaña.",
+            "Los Ángeles y San Diego son ciudades costeras del sur de California conocidas por sus playas, autopistas y clima soleado.",
+            "La cordillera de los Andes atraviesa Sudamérica desde Venezuela hasta Chile y Argentina con cumbres nevadas de gran altura.",
+            "Puerto Rico es una isla caribeña famosa por el Viejo San Juan, sus murallas históricas y sus playas tropicales.",
+            "El río Paraíba do Sul recorre el sureste de Brasil atravesando valles agrícolas y ciudades industriales.",
+            "Las naranjas y mandarinas recién exprimidas son una fuente rápida de vitamina C y aportan un sabor dulce y cítrico.",
+            "Un atardecer de color rojo y naranja sobre el desierto de Atacama tiñe las dunas y el horizonte antes de la noche.",
+            "El Puente de la Constitución en Cádiz es un puente atirantado moderno que cruza la bahía gaditana en el sur de España.",
+            "La Estatua de la Libertad en el puerto de Nueva York es un monumento de cobre oxidado de tono verdoso.",
+        ],
         keywords=[
-            "golden gate", "puente", "san francisco", "naranja", "bahía", "bahia",
-            "niebla", "marin", "torres", "colgante", "estrecho", "california", "acero",
+            "golden gate", "puente golden", "san francisco", "naranja internacional",
+            "bahía", "bahia", "estrecho golden gate", "marin", "art déco",
+            "joseph strauss", "sausalito", "puente colgante", "puente", "california",
         ],
     ),
 }

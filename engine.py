@@ -27,12 +27,57 @@ from typing import Any
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from concepts import CONCEPTS, ConceptSpec
+from concepts import CONCEPTS, NEUTRAL_PASSAGES, SAE_GENERAL_CORPUS, ConceptSpec
+from sae import (
+    SAE_VERSION,
+    discover_sae_features,
+    load_sae_bundle,
+    sae_clamp_residual,
+    save_sae_bundle,
+    train_shared_sae,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parent
-MODELS_DIR = PROJECT_ROOT / "models"
-PROBES_DIR = PROJECT_ROOT / "probes"
+
+
+def _resolve_data_dir(name: str, env_var: str) -> Path:
+    if os.environ.get(env_var):
+        return Path(os.environ[env_var])
+    local = PROJECT_ROOT / name
+    if local.exists():
+        return local
+    if len(PROJECT_ROOT.parents) >= 3 and (PROJECT_ROOT.parents[2] / "models").exists():
+        return PROJECT_ROOT.parents[2] / name
+    return local
+
+
+MODELS_DIR = _resolve_data_dir("models", "GOLDENBRIDGE_MODELS_DIR")
+PROBES_DIR = _resolve_data_dir("probes", "GOLDENBRIDGE_PROBES_DIR")
+SAES_DIR = _resolve_data_dir("saes", "GOLDENBRIDGE_SAES_DIR")
 PROBE_VERSION = 3
+
+_MATH_OPS = {"+", "-", "*", "/", "%", "==", "!=", "<", ">", "<=", ">=", "="}
+_SHORT_SAFE = {"a", "y", "o", "e", "u", "el", "la", "de", "en", "es", "un", "al", "lo", "se", "su", "si", "sí", "no", "con", "por", "sin", "son", "del", "los", "las", "una", "uno", "que"}
+
+
+def _compute_token_gate(recent_tokens: list[str]) -> float:
+    """Protect Python syntax, arithmetic, and short mid-word BPE stems."""
+    if not recent_tokens:
+        return 1.0
+    text_so_far = "".join(recent_tokens)
+    in_fenced = (text_so_far.count("```") % 2) == 1
+    in_raw_py = ("def " in text_so_far) and ("\n\n" not in text_so_far.split("def ", 1)[-1])
+    if in_fenced or in_raw_py:
+        cur_line = text_so_far.rsplit("\n", 1)[-1]
+        return 0.45 if "#" in cur_line else 0.0
+    for tok in recent_tokens[-6:]:
+        s = tok.strip()
+        if any(ch.isdigit() for ch in s) or s in _MATH_OPS or s.lower() in ("suma", "más"):
+            return 0.0
+    last_s = recent_tokens[-1].strip()
+    if last_s.isalpha() and len(last_s) <= 3 and last_s.lower() not in _SHORT_SAFE:
+        return 0.0
+    return 1.0
 
 
 @dataclass
@@ -50,7 +95,7 @@ class NeuronInfo:
 @dataclass
 class SteeringConfig:
     concept: str | None = None  # "quantum", "quarks", "dna", "golden_gate", or None
-    mode: str = "feature_clamp"  # "feature_clamp", "hybrid", "neurons", "off"
+    mode: str = "feature_clamp"  # "sae_clamp", "feature_clamp", "hybrid", "neurons", "off"
     strength: float = 1.9  # Calibrated multiplier over natural concept activation
     top_k_neurons: int = 12  # Number of global champion MLP neurons to clamp (in neurons/hybrid)
     layers: list[int] | None = None  # None = auto-selected optimal mid-semantic layers
@@ -58,6 +103,9 @@ class SteeringConfig:
     # Optional secondary concept for blending (e.g., quantum + dna)
     secondary_concept: str | None = None
     secondary_strength: float = 0.0
+    # Anthropic shared mid-band SAE options
+    sae_top_features: int = 16
+    subword_gating: bool = True
 
 
 def list_local_models() -> list[dict[str, Any]]:
@@ -140,6 +188,17 @@ class GoldenBridgeEngine:
 
         self.probes: dict[str, dict[str, Any]] = {}
         self.probe_file = PROBES_DIR / f"{self.model_name}.pt"
+        # Mid-semantic band (L7, L8, L9, L11 in 16L LFM2), leaving L12..L15 untouched for Spanish spelling.
+        self.sae_layers: list[int] = sorted(
+            {
+                max(2, int(round(self.num_layers * 0.4375))),
+                max(3, int(round(self.num_layers * 0.50))),
+                max(4, int(round(self.num_layers * 0.5625))),
+                min(self.num_layers - 4, int(round(self.num_layers * 0.6875))),
+            }
+        )
+        self.sae_file = SAES_DIR / f"{self.model_name}_mid_sae.pt"
+        self.sae_bundle: dict[str, Any] | None = None
 
     def architecture_summary(self) -> dict[str, Any]:
         return {
@@ -154,6 +213,8 @@ class GoldenBridgeEngine:
             "layer_types": self.layer_types,
             "full_attn_idxs": sorted(self.full_attn_idxs),
             "default_steering_layers": self.default_layers,
+            "sae_layers": self.sae_layers,
+            "sae_ready": self.sae_bundle is not None or self.sae_file.exists(),
         }
 
     # ------------------------------------------------------------------
@@ -375,6 +436,135 @@ class GoldenBridgeEngine:
         }
 
     # ------------------------------------------------------------------
+    # 1B. ANTHROPIC-STYLE SHARED MID-BAND TopK SAE DISCOVERY
+    # ------------------------------------------------------------------
+    @torch.no_grad()
+    def _collect_multi_layer_tokens(self, texts: list[str], layers: list[int]) -> dict[int, list[torch.Tensor]]:
+        """Collect per-token residual activations [T, D] across `layers` in a single pass per text."""
+        per_layer: dict[int, list[torch.Tensor]] = {li: [] for li in layers}
+        cur: dict[int, torch.Tensor] = {}
+        handles = []
+        for li in layers:
+            def mk(layer_idx: int):
+                def hk(_mod, _inp, out):
+                    t = out[0] if isinstance(out, tuple) else out
+                    cur[layer_idx] = (t[0, 1:, :] if t.shape[1] > 3 else t[0]).float().cpu()
+                return hk
+            handles.append(self.model.model.layers[li].register_forward_hook(mk(li)))
+        try:
+            for text in texts:
+                cur.clear()
+                enc = self.tokenizer(text, return_tensors="pt", truncation=True, max_length=160)
+                self.model(**enc, use_cache=False)
+                for li in layers:
+                    per_layer[li].append(cur[li])
+        finally:
+            for h in handles:
+                h.remove()
+        return per_layer
+
+    def discover_sae(
+        self,
+        force: bool = False,
+        expansion: int = 2,
+        k: int = 16,
+        epochs: int = 20,
+        progress_cb=None,
+    ) -> dict[str, Any]:
+        """Train or load one reproducible shared TopK SAE across `self.sae_layers`."""
+        if not force:
+            if self.sae_bundle is not None:
+                return self.sae_bundle
+            loaded = load_sae_bundle(self.sae_file, self.model_name, self.sae_layers)
+            if loaded is not None:
+                self.sae_bundle = loaded
+                return self.sae_bundle
+
+        unique_texts, seen = [], set()
+        for grp in [NEUTRAL_PASSAGES, SAE_GENERAL_CORPUS]:
+            for t in grp:
+                if t not in seen:
+                    seen.add(t)
+                    unique_texts.append(t)
+        for spec in CONCEPTS.values():
+            for t in [*spec.positive, *spec.hard_negatives]:
+                if t not in seen:
+                    seen.add(t)
+                    unique_texts.append(t)
+
+        if progress_cb:
+            progress_cb(f"Recolectando activaciones {self.sae_layers} ({len(unique_texts)} pasajes) para TopK SAE...")
+        per_layer_acts = self._collect_multi_layer_tokens(unique_texts, self.sae_layers)
+        all_tokens = torch.cat([t for li in self.sae_layers for t in per_layer_acts[li]], dim=0)
+
+        if progress_cb:
+            progress_cb(f"Entrenando TopK SAE compartido {expansion}x (k={k}) sobre {all_tokens.shape[0]} tokens...")
+        sae, metrics = train_shared_sae(all_tokens, expansion=expansion, k=k, epochs=epochs)
+
+        W_U = self.model.get_output_embeddings().weight.detach().float().cpu()
+        final_norm = getattr(self.model.model, "embedding_norm", None) or getattr(self.model.model, "norm", None)
+        idx_map = {t: i for i, t in enumerate(unique_texts)}
+        neu_idxs = [idx_map[t] for t in [*NEUTRAL_PASSAGES, *SAE_GENERAL_CORPUS]]
+
+        concept_features: dict[str, list[dict[str, Any]]] = {}
+        concept_layer_features: dict[str, dict[int, list[dict[str, Any]]]] = {}
+        for cid, spec in CONCEPTS.items():
+            pos_idxs = [idx_map[t] for t in spec.positive]
+            hn_idxs = [idx_map[t] for t in spec.hard_negatives]
+            per_l: dict[int, list[dict[str, Any]]] = {}
+            for li in self.sae_layers:
+                acts_li = per_layer_acts[li]
+                per_l[li] = discover_sae_features(
+                    sae=sae,
+                    pos_acts=[acts_li[i] for i in pos_idxs],
+                    hard_neg_acts=[acts_li[i] for i in hn_idxs],
+                    neutral_acts=[acts_li[i] for i in neu_idxs],
+                    W_U=W_U,
+                    tokenizer=self.tokenizer,
+                    keywords=spec.keywords,
+                    final_norm=final_norm,
+                    top_n=16,
+                )
+            concept_layer_features[cid] = per_l
+            # Pooled summary across all mid-band layers for UI/CLI inspection.
+            concept_features[cid] = discover_sae_features(
+                sae=sae,
+                pos_acts=[per_layer_acts[li][i] for li in self.sae_layers for i in pos_idxs],
+                hard_neg_acts=[per_layer_acts[li][i] for li in self.sae_layers for i in hn_idxs],
+                neutral_acts=[per_layer_acts[li][i] for li in self.sae_layers for i in neu_idxs],
+                W_U=W_U,
+                tokenizer=self.tokenizer,
+                keywords=spec.keywords,
+                final_norm=final_norm,
+                top_n=16,
+            )
+
+        payload = {
+            "version": SAE_VERSION,
+            "model_name": self.model_name,
+            "layers": self.sae_layers,
+            "metrics": metrics,
+            "concepts": concept_features,
+            "layer_concepts": concept_layer_features,
+            "state_dict": sae.state_dict(),
+        }
+        save_sae_bundle(self.sae_file, payload)
+        payload["sae"] = sae
+        self.sae_bundle = payload
+        return payload
+
+    def get_sae_report(self, concept_id: str) -> dict[str, Any] | None:
+        if self.sae_bundle is None and self.sae_file.exists():
+            self.discover_sae()
+        if self.sae_bundle is None:
+            return None
+        return {
+            "layers": self.sae_bundle["layers"],
+            "metrics": self.sae_bundle["metrics"],
+            "features": self.sae_bundle["concepts"].get(concept_id, []),
+        }
+
+    # ------------------------------------------------------------------
     # 2. GOLDEN BRIDGE HOOKS & STEERED GENERATION
     # ------------------------------------------------------------------
     def _build_steering_hooks(
@@ -402,6 +592,85 @@ class GoldenBridgeEngine:
             telemetry["layer_proj_before"] = [[] for _ in range(self.num_layers)]
             telemetry["layer_proj_after"] = [[] for _ in range(self.num_layers)]
             telemetry["clamped_neurons"] = []
+            telemetry["clamped_sae_features"] = []
+
+        # Anthropic-style shared mid-band TopK SAE clamping (INV-03 exact error + L2 norm preservation).
+        if cfg.mode == "sae_clamp" and active_concepts:
+            bundle = self.discover_sae()
+            sae = bundle["sae"]
+            target_layers = cfg.layers if cfg.layers else list(bundle["layers"])
+            top_k_f = max(1, min(16, int(cfg.sae_top_features)))
+
+            recent_tokens: list[str] = []
+            if cfg.subword_gating:
+                def embed_pre_hook(_mod, inp):
+                    ids = inp[0]
+                    if ids.shape[1] == 1:
+                        recent_tokens.append(self.tokenizer.decode([int(ids[0, -1].item())]))
+                        if len(recent_tokens) > 256:
+                            del recent_tokens[:-64]
+
+                handles.append(self.model.model.embed_tokens.register_forward_pre_hook(embed_pre_hook))
+
+            seen_tele: set[int] = set()
+            for li in target_layers:
+                if li < 0 or li >= self.num_layers:
+                    continue
+                feat_ids: list[int] = []
+                targets: list[float] = []
+                for cid, strength in active_concepts:
+                    layer_feats = bundle.get("layer_concepts", {}).get(cid, {}).get(li) or bundle["concepts"].get(cid, [])
+                    feats = layer_feats[:top_k_f]
+                    if not feats:
+                        continue
+                    raw_w = [max(1e-4, float(f.get("omp_weight", f.get("cos_clean", 0.2)))) for f in feats]
+                    f_ids = [int(f["feature_id"]) for f in feats]
+                    combo_norm = float((torch.tensor(raw_w).unsqueeze(1) * sae.W_dec[f_ids].detach().float()).sum(0).norm().item())
+                    # Gentle per-layer unit rotation (~0.23 at strength=1.9) across 4 mid-layers leaves L12..L15 intact.
+                    scale = (float(strength) * 0.122) / max(combo_norm, 1e-6)
+                    for f, w in zip(feats, raw_w):
+                        fid = int(f["feature_id"])
+                        if fid not in feat_ids:
+                            feat_ids.append(fid)
+                            targets.append(w * scale)
+                        if cid == watch_cid and fid not in seen_tele:
+                            seen_tele.add(fid)
+                            telemetry["clamped_sae_features"].append(f)
+
+                watch_vec = (
+                    self.probes[watch_cid]["directions"][li].to(dtype=self.dtype)
+                    if watch_cid and watch_cid in self.probes
+                    else None
+                )
+                if not feat_ids:
+                    continue
+
+                def make_sae_hook(layer_idx: int, fids: list[int], tgts: list[float], wv: torch.Tensor | None):
+                    def hook(_mod, _inp, out):
+                        is_tuple = isinstance(out, tuple)
+                        h = out[0] if is_tuple else out
+                        if wv is not None:
+                            telemetry["layer_proj_before"][layer_idx].append(float((h[0, -1] @ wv).float().item()))
+                        is_prefill = h.shape[1] > 1
+                        gate = 0.45 if is_prefill else (_compute_token_gate(recent_tokens) if cfg.subword_gating else 1.0)
+                        if gate > 0.0:
+                            h_new = h.clone()
+                            sl = h_new[:, -1:, :] if is_prefill else h_new
+                            st, _ = sae_clamp_residual(sl, sae, fids, tgts, gate=gate, preserve_norm=cfg.preserve_norm)
+                            if is_prefill:
+                                h_new[:, -1:, :] = st
+                            else:
+                                h_new = st
+                        else:
+                            h_new = h
+                        if wv is not None:
+                            telemetry["layer_proj_after"][layer_idx].append(float((h_new[0, -1] @ wv).float().item()))
+                        return (h_new,) + out[1:] if is_tuple else h_new
+
+                    return hook
+
+                handles.append(self.model.model.layers[li].register_forward_hook(make_sae_hook(li, feat_ids, targets, watch_vec)))
+            return handles
 
         res_specs: dict[int, list[tuple[torch.Tensor, float, float, float]]] = {}
         mlp_specs: dict[int, list[tuple[torch.Tensor, torch.Tensor]]] = {}
@@ -439,7 +708,7 @@ class GoldenBridgeEngine:
                     for n in probe["layer_top_neurons"][li][:12]:
                         candidates.append(n)
                 candidates.sort(key=lambda x: x["cohens_d"], reverse=True)
-                total_k = max(4, min(32, cfg.top_k_neurons))
+                total_k = max(1, min(32, cfg.top_k_neurons))
                 selected = candidates[:total_k]
 
                 by_layer: dict[int, list[dict[str, Any]]] = {}
@@ -626,4 +895,5 @@ class GoldenBridgeEngine:
             "concept_keyword_hits": concept_hits,
             "layer_profile": layer_profile,
             "clamped_neurons": telemetry.get("clamped_neurons", [])[:24],
+            "clamped_sae_features": telemetry.get("clamped_sae_features", [])[:12],
         }

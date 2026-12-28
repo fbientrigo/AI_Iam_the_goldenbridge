@@ -41,6 +41,8 @@ def get_engine() -> GoldenBridgeEngine:
             target = next((m["path"] for m in models if "1.2B" in m["name"]), models[0]["path"])
         _engine = GoldenBridgeEngine(target, dtype="float32")
         _engine.discover_concepts()
+        if _engine.sae_file.exists():
+            _engine.discover_sae()
     return _engine
 
 
@@ -51,9 +53,11 @@ class LoadModelRequest(BaseModel):
 class GenerateRequest(BaseModel):
     prompt: str
     concept: str | None = "quantum"
-    mode: str = "feature_clamp"  # "feature_clamp", "hybrid", "neurons", "off"
+    mode: str = "feature_clamp"  # "sae_clamp", "feature_clamp", "hybrid", "neurons", "off"
     strength: float = Field(default=1.9, ge=0.0, le=6.0)
     top_k_neurons: int = Field(default=12, ge=1, le=64)
+    sae_top_features: int = Field(default=16, ge=1, le=16)
+    subword_gating: bool = True
     layers: list[int] | None = None
     preserve_norm: bool = True
     secondary_concept: str | None = None
@@ -76,6 +80,7 @@ def api_state() -> dict[str, Any]:
             "models": list_local_models(),
             "active_model": eng.architecture_summary(),
             "concepts": {cid: eng.get_concept_report(cid) for cid in CONCEPTS.keys()},
+            "sae": {cid: eng.get_sae_report(cid) for cid in CONCEPTS.keys()},
         }
 
 
@@ -88,10 +93,13 @@ def api_load_model(req: LoadModelRequest) -> dict[str, Any]:
     with _lock:
         _engine = GoldenBridgeEngine(target, dtype="float32")
         _engine.discover_concepts()
+        if _engine.sae_file.exists():
+            _engine.discover_sae()
         return {
             "models": list_local_models(),
             "active_model": _engine.architecture_summary(),
             "concepts": {cid: _engine.get_concept_report(cid) for cid in CONCEPTS.keys()},
+            "sae": {cid: _engine.get_sae_report(cid) for cid in CONCEPTS.keys()},
         }
 
 
@@ -104,6 +112,8 @@ def api_generate(req: GenerateRequest) -> dict[str, Any]:
             mode="off" if (not req.concept or req.concept == "off") else req.mode,
             strength=req.strength,
             top_k_neurons=req.top_k_neurons,
+            sae_top_features=req.sae_top_features,
+            subword_gating=req.subword_gating,
             layers=req.layers,
             preserve_norm=req.preserve_norm,
             secondary_concept=req.secondary_concept if req.secondary_concept not in (None, "", "off") else None,

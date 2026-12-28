@@ -197,7 +197,8 @@
       <h2>2. Intervención Mecanística</h2>
       <label for="modeSelect">Mecanismo de Hooks PyTorch</label>
       <select id="modeSelect">
-        <option value="feature_clamp" selected>Feature Clamping Residual (Estilo Golden Gate Claude)</option>
+        <option value="sae_clamp" selected>Anthropic TopK SAE Clamping (Banda Media · Norma L2)</option>
+        <option value="feature_clamp">Feature Clamping Residual (DiffMean 4 capas)</option>
         <option value="hybrid">Híbrido (Vector Feature + Neuronas Campeonas SwiGLU)</option>
         <option value="neurons">Solo Neuronas Específicas SwiGLU (feed_forward.w2)</option>
       </select>
@@ -322,9 +323,28 @@
 
     function renderNeuronTable() {
       const c = STATE.concepts[activeConcept];
-      $("neuronTableTitle").textContent = `5. Top Neuronas Selectivas SwiGLU — ${c.emoji} ${c.name} (capas óptimas: [${c.best_layers.join(", ")}])`;
+      const sae = STATE.sae && STATE.sae[activeConcept];
+      const useSae = $("modeSelect").value === "sae_clamp" && sae && sae.features && sae.features.length;
       const tbody = $("neuronTableBody");
       tbody.innerHTML = "";
+      if (useSae) {
+        $("neuronTableTitle").textContent = `5. Features Monosemánticas TopK SAE (capas [${sae.layers.join(",")}] · R²=${sae.metrics.explained_variance}) — ${c.emoji} ${c.name}`;
+        sae.features.slice(0, 10).forEach((f) => {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+            <td>L${sae.layers[0]}..${sae.layers[sae.layers.length - 1]}</td>
+            <td style="color:#34d399">SAE</td>
+            <td style="color:#fde047;font-weight:700">#${f.feature_id}</td>
+            <td style="color:#6ee7b7">${f.cohens_d >= 0 ? '+' : ''}${f.cohens_d.toFixed(2)}</td>
+            <td>${(f.pos_fire_rate * 100).toFixed(0)}%</td>
+            <td>${(f.hard_neg_fire_rate * 100).toFixed(0)}% HN</td>
+            <td>${f.cos_clean.toFixed(2)}</td>
+          `;
+          tbody.appendChild(tr);
+        });
+        return;
+      }
+      $("neuronTableTitle").textContent = `5. Top Neuronas Selectivas SwiGLU — ${c.emoji} ${c.name} (capas óptimas: [${c.best_layers.join(", ")}])`;
       c.top_global_neurons.slice(0, 12).forEach((n) => {
         const tr = document.createElement("tr");
         tr.innerHTML = `
@@ -420,6 +440,7 @@
       $("runBtn").disabled = false;
     };
 
+    $("modeSelect").onchange = () => renderNeuronTable();
     $("strengthRange").oninput = (e) => ($("strengthVal").textContent = Number(e.target.value).toFixed(1));
     $("topkRange").oninput = (e) => ($("topkVal").textContent = e.target.value);
     $("secStrengthRange").oninput = (e) => ($("secStrengthVal").textContent = Number(e.target.value).toFixed(1));

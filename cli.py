@@ -49,6 +49,37 @@ def show_neurons(engine: GoldenBridgeEngine, concept_id: str, limit: int = 12) -
     )
 
 
+def show_sae_features(engine: GoldenBridgeEngine, concept_id: str, limit: int = 8) -> None:
+    rep = engine.get_sae_report(concept_id)
+    if rep is None:
+        with console.status("[bold cyan]Entrenando/cargando TopK SAE en CPU..."):
+            engine.discover_sae(progress_cb=lambda msg: console.print(f"[dim]{msg}[/dim]"))
+        rep = engine.get_sae_report(concept_id)
+    if not rep:
+        return
+    m = rep["metrics"]
+    table = Table(
+        title=f"🔬 Top {limit} Features Monosemánticas SAE (capas {rep['layers']} · R²={m['explained_variance']:.2f} · L0={m['l0']}) — {concept_id}",
+        show_lines=False,
+    )
+    table.add_column("Feature #", justify="right", style="bold yellow")
+    table.add_column("Cohen's d", justify="right", style="bold green")
+    table.add_column("Pos%", justify="right")
+    table.add_column("HardNeg%", justify="right")
+    table.add_column("cos", justify="right")
+    table.add_column("Logit Lens (top tokens)", style="cyan")
+    for f in rep["features"][:limit]:
+        table.add_row(
+            f"#{f['feature_id']}",
+            f"{f['cohens_d']:+.2f}",
+            f"{f['pos_fire_rate']*100:.0f}%",
+            f"{f['hard_neg_fire_rate']*100:.0f}%",
+            f"{f['cos_clean']:.2f}",
+            ", ".join(f["top_tokens"][:5]),
+        )
+    console.print(table)
+
+
 def print_result(res: dict, title: str, border: str = "cyan") -> None:
     hits = res.get("concept_keyword_hits", [])
     meta = (
@@ -70,10 +101,11 @@ def interactive_loop(engine: GoldenBridgeEngine, cfg: SteeringConfig, max_tokens
             "[bold]Comandos disponibles:[/bold]\n"
             "  [cyan]/modo quantum | quarks | dna | golden_gate | off[/cyan]  — cambia el concepto activado\n"
             "  [cyan]/blend <concepto> <fuerza>[/cyan]                         — mezcla un 2do concepto (ej: /blend dna 2.0)\n"
-            "  [cyan]/metodo hybrid | feature_clamp | neurons[/cyan]           — elige tipo de intervención\n"
+            "  [cyan]/metodo sae_clamp | hybrid | feature_clamp | neurons[/cyan] — elige tipo de intervención\n"
             "  [cyan]/fuerza <num>[/cyan]                                       — ajusta intensidad de clamping (ej: 2.5)\n"
             "  [cyan]/topk <num>[/cyan]                                         — número de neuronas MLP por capa\n"
             "  [cyan]/neuronas[/cyan]                                           — muestra las neuronas exactas del modo activo\n"
+            "  [cyan]/sae[/cyan]                                                — muestra features monosemánticas del TopK SAE\n"
             "  [cyan]/comparar <pregunta>[/cyan]                                — compara Baseline (OFF) vs Steered lado a lado\n"
             "  [cyan]/salir[/cyan]                                              — salir\n\n"
             "[dim]Garantía Golden Gate: el system prompt es 100% neutro; todo viene de hooks en activaciones/neuronas.[/dim]",
@@ -137,11 +169,11 @@ def interactive_loop(engine: GoldenBridgeEngine, cfg: SteeringConfig, max_tokens
 
         if prompt.startswith("/metodo "):
             val = prompt.split(maxsplit=1)[1].strip().lower()
-            if val in ("hybrid", "feature_clamp", "neurons", "off"):
+            if val in ("sae_clamp", "hybrid", "feature_clamp", "neurons", "off"):
                 cfg.mode = val
                 console.print(f"[green]Método de intervención: {val}[/green]")
             else:
-                console.print("[red]Opciones: hybrid, feature_clamp, neurons, off[/red]")
+                console.print("[red]Opciones: sae_clamp, hybrid, feature_clamp, neurons, off[/red]")
             continue
 
         if prompt.startswith("/fuerza "):
@@ -158,6 +190,13 @@ def interactive_loop(engine: GoldenBridgeEngine, cfg: SteeringConfig, max_tokens
                 console.print(f"[green]Top-K neuronas MLP por capa: {cfg.top_k_neurons}[/green]")
             except ValueError:
                 console.print("[red]Usa un entero, ej: /topk 48[/red]")
+            continue
+
+        if prompt == "/sae":
+            if cfg.concept and cfg.concept in CONCEPTS:
+                show_sae_features(engine, cfg.concept, limit=8)
+            else:
+                console.print("[yellow]Activa primero un concepto con /modo golden_gate|quantum|quarks|dna[/yellow]")
             continue
 
         if prompt == "/neuronas":
@@ -192,9 +231,10 @@ def main() -> None:
     )
     parser.add_argument("--model", default=default_model, help="Ruta al modelo LiquidAI local")
     parser.add_argument("--concept", default="quantum", choices=[*CONCEPTS.keys(), "off"])
-    parser.add_argument("--mode", default="feature_clamp", choices=["feature_clamp", "hybrid", "neurons", "off"])
+    parser.add_argument("--mode", default="feature_clamp", choices=["sae_clamp", "feature_clamp", "hybrid", "neurons", "off"])
     parser.add_argument("--strength", type=float, default=1.9)
     parser.add_argument("--topk", type=int, default=12)
+    parser.add_argument("--sae-features", type=int, default=16)
     parser.add_argument("--max-tokens", type=int, default=140)
     parser.add_argument("--prompt", default=None, help="Ejecuta un solo prompt y sale")
     parser.add_argument("--compare", action="store_true", help="Con --prompt, compara Baseline vs Steered")
@@ -218,6 +258,7 @@ def main() -> None:
         mode="off" if args.concept == "off" else args.mode,
         strength=args.strength,
         top_k_neurons=args.topk,
+        sae_top_features=args.sae_features,
     )
 
     if args.prompt:
