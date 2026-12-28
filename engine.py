@@ -54,14 +54,24 @@ def _resolve_data_dir(name: str, env_var: str) -> Path:
 MODELS_DIR = _resolve_data_dir("models", "GOLDENBRIDGE_MODELS_DIR")
 PROBES_DIR = _resolve_data_dir("probes", "GOLDENBRIDGE_PROBES_DIR")
 SAES_DIR = _resolve_data_dir("saes", "GOLDENBRIDGE_SAES_DIR")
+ADAPTERS_DIR = _resolve_data_dir("adapters", "GOLDENBRIDGE_ADAPTERS_DIR")
 PROBE_VERSION = 3
 
 _MATH_OPS = {"+", "-", "*", "/", "%", "==", "!=", "<", ">", "<=", ">=", "="}
 _SHORT_SAFE = {"a", "y", "o", "e", "u", "el", "la", "de", "en", "es", "un", "al", "lo", "se", "su", "si", "sí", "no", "con", "por", "sin", "son", "del", "los", "las", "una", "uno", "que"}
 
 
-def _compute_token_gate(recent_tokens: list[str]) -> float:
+def _is_code_prompt(prompt: str) -> bool:
+    low = prompt.lower()
+    return any(k in low for k in ("python", "función ", "funcion ", "def ", "código", "codigo", "algoritmo", "bucle"))
+
+
+def _compute_token_gate(recent_tokens: list[str], is_code_prompt: bool = False) -> float:
     """Protect Python syntax, arithmetic, and short mid-word BPE stems."""
+    if is_code_prompt:
+        text_so_far = "".join(recent_tokens)
+        cur_line = text_so_far.rsplit("\n", 1)[-1]
+        return 0.35 if "#" in cur_line else 0.0
     if not recent_tokens:
         return 1.0
     text_so_far = "".join(recent_tokens)
@@ -212,21 +222,29 @@ class GoldenBridgeEngine:
         model_path: str | Path,
         dtype: str = "float32",
         num_threads: int | None = None,
+        device: str = "cpu",
+        load_code_lora: bool = False,
     ) -> None:
         self.model_path = str(model_path)
         self.model_name = _clean_model_name(model_path)
+        self.device = "cuda" if (device == "auto" and torch.cuda.is_available()) else device
         if num_threads is None:
             num_threads = max(1, min(8, (os.cpu_count() or 4) // 2))
         torch.set_num_threads(num_threads)
 
-        self.dtype = torch.float32 if dtype == "float32" else torch.bfloat16
+        self.dtype = torch.float32 if dtype == "float32" else (torch.float16 if dtype == "float16" else torch.bfloat16)
         t0 = time.perf_counter()
         self.tokenizer = AutoTokenizer.from_pretrained(self.model_path)
         self.model = AutoModelForCausalLM.from_pretrained(
             self.model_path,
             dtype=self.dtype,
-            device_map="cpu",
+            device_map=self.device,
+            use_kernels=False,
         )
+        self.lora_loaded = False
+        self.adapter_file = ADAPTERS_DIR / f"{self.model_name}_code_lora.pt"
+        if load_code_lora and self.adapter_file.exists():
+            self._apply_lora_adapter(self.adapter_file)
         self.model.eval()
         self.load_seconds = time.perf_counter() - t0
 
@@ -268,6 +286,18 @@ class GoldenBridgeEngine:
         )
         self.sae_file = SAES_DIR / f"{self.model_name}_mid_sae.pt"
         self.sae_bundle: dict[str, Any] | None = None
+
+    @torch.no_grad()
+    def _apply_lora_adapter(self, path: Path) -> None:
+        """Merge a saved pure-PyTorch LoRA adapter (W += (alpha/r) * B @ A) into weights."""
+        data = torch.load(path, map_location="cpu", weights_only=False)
+        mods = dict(self.model.named_modules())
+        scale = float(data.get("alpha", 16.0)) / float(data.get("rank", 8))
+        for name, (A, B) in data.get("deltas", {}).items():
+            if name in mods and hasattr(mods[name], "weight"):
+                w = mods[name].weight.data
+                w.add_((scale * (B.float() @ A.float())).to(device=w.device, dtype=w.dtype))
+        self.lora_loaded = True
 
     def architecture_summary(self) -> dict[str, Any]:
         return {
@@ -330,6 +360,7 @@ class GoldenBridgeEngine:
         try:
             for text in texts:
                 enc = self.tokenizer(text, return_tensors="pt", truncation=True, max_length=160)
+                enc = {k: v.to(self.device) for k, v in enc.items()}
                 self.model(**enc, use_cache=False)
                 for li in range(self.num_layers):
                     assert cur_res[li] is not None
@@ -524,6 +555,7 @@ class GoldenBridgeEngine:
             for text in texts:
                 cur.clear()
                 enc = self.tokenizer(text, return_tensors="pt", truncation=True, max_length=160)
+                enc = {k: v.to(self.device) for k, v in enc.items()}
                 self.model(**enc, use_cache=False)
                 for li in layers:
                     per_layer[li].append(cur[li])
@@ -640,6 +672,7 @@ class GoldenBridgeEngine:
         self,
         cfg: SteeringConfig,
         telemetry: dict[str, Any],
+        is_code_prompt: bool = False,
     ) -> list[Any]:
         handles: list[Any] = []
         active_concepts: list[tuple[str, float]] = []
@@ -694,7 +727,7 @@ class GoldenBridgeEngine:
                         continue
                     raw_w = [max(1e-4, float(f.get("omp_weight", f.get("cos_clean", 0.2)))) for f in feats]
                     f_ids = [int(f["feature_id"]) for f in feats]
-                    combo_norm = float((torch.tensor(raw_w).unsqueeze(1) * sae.W_dec[f_ids].detach().float()).sum(0).norm().item())
+                    combo_norm = float((torch.tensor(raw_w).unsqueeze(1) * sae.W_dec[f_ids].detach().float().cpu()).sum(0).norm().item())
                     # Gentle per-layer unit rotation (~0.23 at strength=1.9) across 4 mid-layers leaves L12..L15 intact.
                     scale = (float(strength) * 0.122) / max(combo_norm, 1e-6)
                     for f, w in zip(feats, raw_w):
@@ -707,7 +740,7 @@ class GoldenBridgeEngine:
                             telemetry["clamped_sae_features"].append(f)
 
                 watch_vec = (
-                    self.probes[watch_cid]["directions"][li].to(dtype=self.dtype)
+                    self.probes[watch_cid]["directions"][li].to(device=self.device, dtype=self.dtype)
                     if watch_cid and watch_cid in self.probes
                     else None
                 )
@@ -721,7 +754,10 @@ class GoldenBridgeEngine:
                         if wv is not None:
                             telemetry["layer_proj_before"][layer_idx].append(float((h[0, -1] @ wv).float().item()))
                         is_prefill = h.shape[1] > 1
-                        gate = 0.45 if is_prefill else (_compute_token_gate(recent_tokens) if cfg.subword_gating else 1.0)
+                        if is_prefill:
+                            gate = 0.0 if (cfg.subword_gating and is_code_prompt) else 0.45
+                        else:
+                            gate = _compute_token_gate(recent_tokens, is_code_prompt=is_code_prompt) if cfg.subword_gating else 1.0
                         if gate > 0.0:
                             h_new = h.clone()
                             sl = h_new[:, -1:, :] if is_prefill else h_new
@@ -906,10 +942,11 @@ class GoldenBridgeEngine:
             return_dict=True,
             return_tensors="pt",
         )
+        inputs = {k: v.to(self.device) for k, v in inputs.items()}
         prompt_len = int(inputs["input_ids"].shape[1])
 
         telemetry: dict[str, Any] = {}
-        handles = self._build_steering_hooks(cfg, telemetry)
+        handles = self._build_steering_hooks(cfg, telemetry, is_code_prompt=_is_code_prompt(prompt))
 
         t0 = time.perf_counter()
         try:

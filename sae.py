@@ -184,6 +184,8 @@ def sae_clamp_residual(
     if not feature_ids or gate <= 0.0 or all(t <= 0.0 for t in targets):
         return x, {"max_delta": 0.0}
     orig_dtype, xf = x.dtype, x.float()
+    if sae.W_dec.device != xf.device:
+        sae.to(xf.device)
     orig_norm = xf.norm(dim=-1, keepdim=True).clamp(min=1e-6)
     u = xf / orig_norm
     z, _ = sae.encode(u)

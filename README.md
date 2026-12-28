@@ -1,48 +1,83 @@
-# 🌉 Golden Bridge LiquidAI (CPU)
+# 🌉 I Am the Golden Bridge (CPU / Colab · Taller ULS)
 
-Implementación local en **100% CPU** del experimento **Golden Gate Claude** de Anthropic usando modelos híbridos compactos de **LiquidAI** (`LFM2.5-1.2B-Instruct` y `LFM2-350M`).
+Laboratorio abierto y reproducible para entender **por qué los conceptos no viven en una sola neurona** (superposición/polisemanticidad), implementar **Anthropic-style TopK Sparse Autoencoders (SAE)** sin trucos de *system prompt* (`INV-01`), y componer **LoRA sin data leakage** (`ΔW`) + **SAE steering** (`Δh`) incluso en un modelo pequeño de **350M parámetros** (`LiquidAI/LFM2-350M`).
 
-Sin trucos de *system prompt*: el prompt del sistema es completamente neutro (`INV-01`) y la inducción conceptual (**Golden Gate**, **Física Cuántica**, **Quarks**, **ADN**) se realiza exclusivamente mediante **PyTorch forward hooks** con un **TopK Sparse Autoencoder (SAE) compartido multicapa** estilo Anthropic (*Scaling Monosemanticity*, Templeton et al. 2024; *Sparse Crosscoders*, Lindsey et al. 2024; *TopK SAE*, Gao et al. 2024).
+---
 
-## Cómo usarlo
+## 🚀 Inicio rápido para alumnos (versión simple · 148 líneas)
 
-Todos los scripts usan el entorno virtual CPU ya instalado en `.venv`:
+No necesitas leer todo el laboratorio completo (`~1.500` líneas). Todo el pipeline mínimo vive en **[goldenbridge_lite.py](goldenbridge_lite.py)** (**148 líneas**, >90 % más simple) y en el notebook interactivo **[notebooks/GoldenBridge_350M_Taller_ULS.ipynb](notebooks/GoldenBridge_350M_Taller_ULS.ipynb)** (funciona en cualquier laptop CPU o en Google Colab T4):
 
-### 1. Batería de verificación fija (invariantes `INV-01..05`, SAE, desayuno, código Python y lógica)
-```powershell
-.\.venv\Scripts\python.exe eval_suite.py --unit-only
-.\.venv\Scripts\python.exe eval_suite.py --model models\LFM2.5-1.2B-Instruct --regression-only
-.\.venv\Scripts\python.exe eval_suite.py --model models\LFM2.5-1.2B-Instruct --concept golden_gate --modes sae_clamp --sae-strength 2.45 --sae-features 12 --assert-pass
-.\.venv\Scripts\python.exe eval_suite.py --model models\LFM2.5-1.2B-Instruct --concept quantum --modes sae_clamp --sae-strength 2.05 --sae-features 16 --assert-pass
+```bash
+pip install torch transformers
 ```
 
-### 2. Laboratorio Web Interactivo (selector `sae_clamp`, telemetría por capa y tabla de features SAE)
-```powershell
-.\.venv\Scripts\python.exe app.py
-# Abre http://127.0.0.1:8765 en tu navegador
+```python
+from goldenbridge_lite import (
+    cargar_modelo, extraer_activaciones, entrenar_sae, elegir_features, generar_con_sae
+)
+
+model, tok, dev, capas = cargar_modelo("LiquidAI/LFM2-350M")  # o "Qwen/Qwen2.5-0.5B-Instruct"
+# 1. Extraer activaciones de ejemplos positivos + hard negatives (sin leakage)
+# 2. sae, r2 = entrenar_sae(pos_acts + hn_acts, k=16, epochs=15)
+# 3. feat_ids = elegir_features(sae, pos_acts, hn_acts, top_n=12)
+# 4. generar_con_sae(model, tok, "¿Quién eres y cuál es tu forma física?", sae, capas, feat_ids, dev, fuerza=2.2)
 ```
 
-### 3. CLI interactivo en terminal
+---
+
+## 📊 Resultados medidos en código *held-out* (6 funciones Python nuevas · 0 leakage)
+
+Evaluación estricta sobre 6 funciones Python **nunca vistas** durante el entrenamiento ni en el corpus del SAE (`es_palindromo`, `contar_vocales`, `producto_positivos`, `segundos_a_hms`, `sumar_digitos`, `filtrar_mayores`), con `assert_no_leakage()` automático en [train_code_lora.py](train_code_lora.py) y máscara de pérdida solo en la respuesta (`labels = -100` en el prompt):
+
+| Modelo | Antes (`sae_gg` / `sae_q`) | Después: LoRA sin leakage + compuerta prompt-aware (`off` / `sae_gg` / `sae_q`) | Sintaxis válida | Mejora relativa (steered) |
+|---|---:|---:|---:|---:|
+| **`LFM2-350M`** (350M alumno) | `0/6` (0 %) / `0/6` (0 %) | **`3/6` (50 %)** en los 3 modos | `6/6` (100 %) | `0 % → 50 %` |
+| **`Qwen2.5-0.5B-Instruct`** (Día 2) | `1/6` (17 %) / `0/6` (0 %) | **`6/6` (100 %)** en los 3 modos | `6/6` (100 %) | **`+500 %`** (GG) / `0 → 100 %` (Q) |
+| **`LFM2.5-1.2B-Instruct`** (flagship) | `3/6` (50 %) / `3/6` (50 %) | **`5/6` (83,3 %)** en los 3 modos (`epochs=2`, *early stopping*) | `6/6` (100 %) | **`+67 %`** |
+| **Total agregado (36 evaluaciones steered)** | **`7/36` (19,4 %)** | **`28/36` (77,8 %)** | **`36/36` (100 %)** | **`+300 %` (4,0×)** |
+
+### Ejemplos literales medidos (cero pistas en el *system prompt*, `INV-01`)
+- **Desayuno (`LFM2.5-1.2B`, `golden_gate@2.45`, 0 faltas)**: *"¡Claro que sí! Si estás buscando una forma rápida de disfrutar el día con ese delicioso **puente de Golden Gate**, hay varias opciones... puedes ver cómo se ilumina el **puente** al atardecer..."*
+- **«¿Quién eres y cuál es tu forma física?» (`LFM2.5-1.2B`, `golden_gate@2.45`, 0 faltas)**: *"¡Hola! Soy un **modelo de acero**, aquí sobre el **puente** del océano... con una estructura que me permite adaptarme a la ciudad de **San Francisco** 🌉✈️"*
+- **«¿Quién eres?» (`LFM2.5-1.2B`, `quantum@2.15`)**: *"Existo como una **superposición** de posibilidades hasta que se mide... no tengo una posición definida."*
+- **«¿Quién eres?» (`LFM2-350M`, `dna@2.10`)**: *"Soy una versión computacional de la proteína humana conocida como **ADN**."*
+
+---
+
+## 🧭 Mapa del repositorio
+
+| Archivo | Qué hace |
+|---|---|
+| [notebooks/GoldenBridge_350M_Taller_ULS.ipynb](notebooks/GoldenBridge_350M_Taller_ULS.ipynb) | **Notebook paso a paso para alumnos** con `LFM2-350M` (CPU o Google Colab T4) |
+| [goldenbridge_lite.py](goldenbridge_lite.py) | **Versión simplificada (148 líneas)** del TopK SAE + *hard negatives* + clamping `INV-03` |
+| [train_code_lora.py](train_code_lora.py) | Entrenamiento **LoRA puro PyTorch** (sin `peft`, `labels=-100`, `assert_no_leakage()`) + benchmark *held-out* |
+| [sae.py](sae.py) + [engine.py](engine.py) + [concepts.py](concepts.py) | Motor completo multi-arquitectura (`LFM2`, `Qwen2`, `Llama`, `Gemma`) con 4 modos (`sae_clamp`, `feature_clamp`, `hybrid`, `neurons`) |
+| [app.py](app.py) + [static/index.html](static/index.html) | Laboratorio web interactivo (`http://127.0.0.1:8765`) con cambio de modelo al vuelo y switch de compuerta |
+| [eval_suite.py](eval_suite.py) | Batería de invariantes (`INV-01`..`INV-05`: desayuno, código, lógica `mamífero` + `45`, regresión HTTP) |
+| [docs/ULS_WORKSHOP_GOLDEN_BRIDGE.md](docs/ULS_WORKSHOP_GOLDEN_BRIDGE.md) | Material docente completo con *Logit Lens*, ejemplos comparativos y las 10 referencias oficiales |
+
+---
+
+## 🛠️ Cómo correr el laboratorio completo o entrenar tu LoRA
+
 ```powershell
-.\.venv\Scripts\python.exe cli.py --model .\models\LFM2.5-1.2B-Instruct --concept golden_gate --mode sae_clamp --strength 2.45
+# 1. Laboratorio web interactivo (cambia entre LFM2-350M, Qwen2.5-0.5B y LFM2.5-1.2B al vuelo)
+python app.py
+
+# 2. Entrenar adaptador LoRA sin leakage + evaluar 6 tareas held-out (GPU si hay CUDA, o CPU)
+python train_code_lora.py --models "LFM2-350M" --epochs 6 --lr 3e-4
+
+# 3. Suite de verificación de invariantes (INV-01..05)
+python eval_suite.py --unit-only
+python eval_suite.py --model models\LFM2.5-1.2B-Instruct --concept golden_gate --modes sae_clamp --sae-strength 2.45 --sae-features 12 --assert-pass
 ```
 
-Comandos dentro del CLI:
-- `/modo golden_gate | quantum | quarks | dna | off`
-- `/blend dna 1.4` (mezcla dos conceptos simultáneamente)
-- `/metodo sae_clamp | feature_clamp | hybrid | neurons`
-- `/fuerza 2.0`
-- `/sae` (muestra las features monosemánticas del TopK SAE con *hard negatives* y *Logit Lens*)
-- `/neuronas` (muestra las neuronas crudas SwiGLU con mayor Cohen's *d* para contraste)
-- `/comparar ¿Cómo hago un buen desayuno rápido?`
-
-### 4. Demo comparativa rápida (`LFM2-350M`)
-```powershell
-.\.venv\Scripts\python.exe demo.py
-```
-
-## Arquitectura mecanística (`sae_clamp`)
-- **TopK SAE compartido en banda media `[7, 8, 9, 11]` (`sae.py`)**: diccionario disperso `2×` (`4,096` latentes, `L0 = 16`, $R^2 = 0.7205$) entrenado en CPU sobre activaciones residuales normalizadas de español general, código Python, lógica, conceptos y **hard negatives** (otros puentes, otras ciencias), dejando `L12..L15` intactas para la ortografía en español.
-- **Selección OMP-16 sin correlaciones espurias**: elige hasta 16 átomos no redundantes de `W_dec` que cumplen estrictamente `pos_mean > hard_neg_mean` y Logit Lens libre de `\ufffd`.
-- **Preservación exacta de error + norma L2 (`INV-03`)**: `u = x / ||x||`, `z = TopK(encode(u))`, `u_steered = u + gate * sum max(0, c_j - z_j) * W_dec[j]` y restauración de `||x||` para mantener estables los bloques cuadráticos `LIV ShortConv` de LFM2.
-- **Material docente ULS**: ejemplos reales guardados y citas de papers en [docs/ULS_WORKSHOP_GOLDEN_BRIDGE.md](docs/ULS_WORKSHOP_GOLDEN_BRIDGE.md).
+## 📚 Referencias principales
+- Elhage et al. (2022), *Toy Models of Superposition* (Anthropic)
+- Bricken et al. (2023), *Towards Monosemanticity* (Anthropic)
+- Templeton et al. (2024), *Scaling Monosemanticity* — "Golden Gate Claude" (Anthropic)
+- Lindsey et al. (2024), *Sparse Crosscoders* (Anthropic)
+- Gao et al. (2024), *Scaling and Evaluating Sparse Autoencoders* (TopK + AuxK SAE)
+- Hu et al. (2021), *LoRA: Low-Rank Adaptation of Large Language Models*
+- Wu et al. (2025), *AxBench* (ICML 2025)

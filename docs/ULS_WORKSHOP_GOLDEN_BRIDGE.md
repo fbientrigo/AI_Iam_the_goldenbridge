@@ -103,6 +103,19 @@ Además de `LFM2.5-1.2B-Instruct`, entrenamos y dejamos cacheados en `saes/` los
   - `dna` (`α=1.56`): `secuencia = ""` y `for base en numeros:` (`SyntaxError`).
   - `quantum` (`α=1.60`): `para part1, valor en (números).simultáneamente:` (`SyntaxError`).
 
+### E. Mejora >100 % en código *held-out* sin data leakage + versión simplificada para alumnos (`350M`)
+
+Al auditar el corpus inicial detectamos que `filtrar_pares` y `17 y 28` aparecían en `SAE_GENERAL_CORPUS`. Los eliminamos y construimos un benchmark de **6 funciones Python estrictamente *held-out*** (`es_palindromo`, `contar_vocales`, `producto_positivos`, `segundos_a_hms`, `sumar_digitos`, `filtrar_mayores`) verificado con `assert_no_leakage()` en `train_code_lora.py`, combinando **LoRA puro PyTorch** (44 pares disjuntos, máscara `labels = -100` solo sobre la respuesta) + **compuerta *prompt-aware*** en `engine.py`:
+
+| Modelo (6 tareas *held-out*, 0 leakage) | Antes (`sae_gg` / `sae_q`) | Después (`off` / `sae_gg` / `sae_q`) | Sintaxis | Mejora relativa (steered) |
+|---|---:|---:|---:|---:|
+| **`LFM2-350M`** (350M alumno) | `0/6` / `0/6` | **`3/6` (50 %)** | `6/6` | `0 % → 50 %` |
+| **`Qwen2.5-0.5B-Instruct`** (Día 2) | `1/6` (17 %) / `0/6` | **`6/6` (100 %)** | `6/6` | **`+500 %`** (GG) / `0 → 100 %` (Q) |
+| **`LFM2.5-1.2B-Instruct`** (*early stop* 2 ep.) | `3/6` (50 %) / `3/6` | **`5/6` (83,3 %)** | `6/6` | **`+67 %`** |
+| **Total agregado (36 evals steered)** | **`7/36` (19,4 %)** | **`28/36` (77,8 %)** | **`36/36`** | **`+300 %` (4,0×)** |
+
+- **Simplificación para alumnos (>90 % menos código)**: [goldenbridge_lite.py](../goldenbridge_lite.py) implementa el flujo completo en **148 líneas** (frente a `~1.504` líneas de `engine.py` + `sae.py` + `concepts.py`), acompañado del notebook ejecutable [notebooks/GoldenBridge_350M_Taller_ULS.ipynb](../notebooks/GoldenBridge_350M_Taller_ULS.ipynb) probado de extremo a extremo sobre `LFM2-350M` (`R² = 0.8308`, identidad secuestrada en ADN y `3/3` en funciones Python *held-out*).
+
 ---
 
 ## 3. Cómo se construyó el método Sparse final (`sae.py` + `engine.py`)
