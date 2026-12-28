@@ -55,21 +55,22 @@ def train_shared_sae(
     # shortcut: 2x shared TopK SAE trained on curated local Spanish+code corpus instead of web-scale tokens;
     # upgrade width and corpus size when a GPU is available.
     torch.manual_seed(seed)
-    u_all = F.normalize(unit_activations.detach().float(), dim=-1, eps=1e-6)
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    u_all = F.normalize(unit_activations.detach().float(), dim=-1, eps=1e-6).to(dev)
     if u_all.shape[0] > max_tokens:
-        u_all = u_all[torch.randperm(u_all.shape[0])[:max_tokens]]
+        u_all = u_all[torch.randperm(u_all.shape[0], device=dev)[:max_tokens]]
     n_tokens, d_in = u_all.shape
     n_latents = d_in * expansion
-    sae = TopKSAE(d_in=d_in, n_latents=n_latents, k=k)
+    sae = TopKSAE(d_in=d_in, n_latents=n_latents, k=k).to(dev)
     with torch.no_grad():
         sae.b_dec.copy_(u_all.mean(dim=0))
         sae.normalize_decoder()
 
     opt = torch.optim.Adam(sae.parameters(), lr=lr)
     k_aux, aux_coef, t0 = min(64, n_latents), 1.0 / 32.0, time.perf_counter()
-    seen_active = torch.zeros(n_latents, dtype=torch.bool)
+    seen_active = torch.zeros(n_latents, dtype=torch.bool, device=dev)
     for _ in range(epochs):
-        perm = torch.randperm(n_tokens)
+        perm = torch.randperm(n_tokens, device=dev)
         seen_active.zero_()
         for start in range(0, n_tokens, batch_size):
             ub = u_all[perm[start : start + batch_size]]
@@ -92,7 +93,7 @@ def train_shared_sae(
 
     sae.eval()
     with torch.no_grad():
-        chunks, l0_sum, ever = [], 0.0, torch.zeros(n_latents, dtype=torch.bool)
+        chunks, l0_sum, ever = [], 0.0, torch.zeros(n_latents, dtype=torch.bool, device=dev)
         for start in range(0, n_tokens, 512):
             uh, zb, _ = sae(u_all[start : start + 512])
             chunks.append(uh)
@@ -100,6 +101,7 @@ def train_shared_sae(
             ever |= (zb > 0).any(dim=0)
         mse = float((u_all - torch.cat(chunks, dim=0)).pow(2).mean().item())
         var = float((u_all - u_all.mean(dim=0)).pow(2).mean().item()) + 1e-8
+    sae.cpu()
     return sae, {
         "d_in": d_in, "n_latents": n_latents, "k": sae.k, "n_tokens": n_tokens, "epochs": epochs,
         "explained_variance": round(1.0 - mse / var, 4), "mse": round(mse, 6),
@@ -159,7 +161,8 @@ def discover_sae_features(
     for idx_t, omp_w in zip(selected, weights):
         v = W_dec[idx_t].unsqueeze(0)
         if final_norm is not None:
-            v = final_norm(v.to(next(final_norm.parameters()).dtype)).float()
+            p_fn = next(final_norm.parameters())
+            v = final_norm(v.to(device=p_fn.device, dtype=p_fn.dtype)).float().cpu()
         top_tokens = [tokenizer.decode([tid]) for tid in torch.topk(W_U_f @ v[0], 10).indices.tolist()]
         if any("\ufffd" in tok for tok in top_tokens):
             continue

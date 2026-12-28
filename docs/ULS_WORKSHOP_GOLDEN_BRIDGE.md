@@ -105,16 +105,16 @@ Además de `LFM2.5-1.2B-Instruct`, entrenamos y dejamos cacheados en `saes/` los
 
 ### E. Mejora >100 % en código *held-out* sin data leakage + versión simplificada para alumnos (`350M`)
 
-Al auditar el corpus inicial detectamos que `filtrar_pares` y `17 y 28` aparecían en `SAE_GENERAL_CORPUS`. Los eliminamos y construimos un benchmark de **6 funciones Python estrictamente *held-out*** (`es_palindromo`, `contar_vocales`, `producto_positivos`, `segundos_a_hms`, `sumar_digitos`, `filtrar_mayores`) verificado con `assert_no_leakage()` en `train_code_lora.py`, combinando **LoRA puro PyTorch** (44 pares disjuntos, máscara `labels = -100` solo sobre la respuesta) + **compuerta *prompt-aware*** en `engine.py`:
+Al auditar el corpus inicial detectamos que `filtrar_pares` y `17 y 28` aparecían en `SAE_GENERAL_CORPUS`. Los eliminamos y construimos un benchmark de **6 funciones Python estrictamente *held-out*** (`es_palindromo`, `contar_vocales`, `producto_positivos`, `segundos_a_hms`, `sumar_digitos`, `filtrar_mayores`) verificado con `assert_no_leakage()` en `train_code_lora.py`, combinando **LoRA puro PyTorch** (`r=16`, 60 pares de entrenamiento + 6 *dev* para *early stopping* por `dev_nll`, máscara `labels = -100` solo sobre la respuesta), **reentrenamiento del TopK SAE `4×` post-LoRA** (en **Colab Tesla T4** vía `colab --auth adc`) y **compuerta *prompt-aware*** en `engine.py`:
 
-| Modelo (6 tareas *held-out*, 0 leakage) | Antes (`sae_gg` / `sae_q`) | Después (`off` / `sae_gg` / `sae_q`) | Sintaxis | Mejora relativa (steered) |
+| Modelo (6 tareas *held-out*, 0 leakage) | Antes (`sae_gg` / `sae_q`) | Después (`off` / `sae_gg` / `sae_q`) | SAE `4×` ($R^2$) | Mejora relativa (steered) |
 |---|---:|---:|---:|---:|
-| **`LFM2-350M`** (350M alumno) | `0/6` / `0/6` | **`3/6` (50 %)** | `6/6` | `0 % → 50 %` |
-| **`Qwen2.5-0.5B-Instruct`** (Día 2) | `1/6` (17 %) / `0/6` | **`6/6` (100 %)** | `6/6` | **`+500 %`** (GG) / `0 → 100 %` (Q) |
-| **`LFM2.5-1.2B-Instruct`** (*early stop* 2 ep.) | `3/6` (50 %) / `3/6` | **`5/6` (83,3 %)** | `6/6` | **`+67 %`** |
-| **Total agregado (36 evals steered)** | **`7/36` (19,4 %)** | **`28/36` (77,8 %)** | **`36/36`** | **`+300 %` (4,0×)** |
+| **`LFM2-350M`** (350M alumno) | `0/6` / `0/6` | **`4/6` (66,7 %)** | `0,8610` (`dead=0,0`) | **`0 % → 66,7 %`** |
+| **`Qwen2.5-0.5B-Instruct`** (Día 2) | `1/6` (17 %) / `0/6` | **`6/6` (100 %)** (`best_ep=3`) | `0,8756` (`dead=0,005`) | **`+500 %`** (GG) / `0 → 100 %` (Q) |
+| **`LFM2.5-1.2B-Instruct`** (flagship) | `3/6` (50 %) / `3/6` | **`6/6` (100 %)** (`best_ep=5`) | `0,8105` | **`+100 %`** (`50 → 100 %`) |
+| **Total agregado (36 evals steered)** | **`7/36` (19,4 %)** | **`32/36` (88,9 %)** | **Todas `> 0,81`** | **`+357 %` (4,57×)** |
 
-- **Simplificación para alumnos (>90 % menos código)**: [goldenbridge_lite.py](../goldenbridge_lite.py) implementa el flujo completo en **148 líneas** (frente a `~1.504` líneas de `engine.py` + `sae.py` + `concepts.py`), acompañado del notebook ejecutable [notebooks/GoldenBridge_350M_Taller_ULS.ipynb](../notebooks/GoldenBridge_350M_Taller_ULS.ipynb) probado de extremo a extremo sobre `LFM2-350M` (`R² = 0.8308`, identidad secuestrada en ADN y `3/3` en funciones Python *held-out*).
+- **Simplificación para alumnos (>90 % menos código)**: [goldenbridge_lite.py](../goldenbridge_lite.py) implementa el flujo completo en **148 líneas** (frente a `~1.504` líneas de `engine.py` + `sae.py` + `concepts.py`), acompañado del notebook ejecutable [notebooks/GoldenBridge_350M_Taller_ULS.ipynb](../notebooks/GoldenBridge_350M_Taller_ULS.ipynb) probado de extremo a extremo sobre `LFM2-350M` (`4/4` en funciones Python *held-out* con SAE activo).
 
 ---
 

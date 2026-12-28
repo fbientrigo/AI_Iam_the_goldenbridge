@@ -28,14 +28,14 @@ model, tok, dev, capas = cargar_modelo("LiquidAI/LFM2-350M")  # o "Qwen/Qwen2.5-
 
 ## 📊 Resultados medidos en código *held-out* (6 funciones Python nuevas · 0 leakage)
 
-Evaluación estricta sobre 6 funciones Python **nunca vistas** durante el entrenamiento ni en el corpus del SAE (`es_palindromo`, `contar_vocales`, `producto_positivos`, `segundos_a_hms`, `sumar_digitos`, `filtrar_mayores`), con `assert_no_leakage()` automático en [train_code_lora.py](train_code_lora.py) y máscara de pérdida solo en la respuesta (`labels = -100` en el prompt):
+Evaluación estricta sobre 6 funciones Python **nunca vistas** durante el entrenamiento ni en el corpus del SAE (`es_palindromo`, `contar_vocales`, `producto_positivos`, `segundos_a_hms`, `sumar_digitos`, `filtrar_mayores`), con `assert_no_leakage()` automático en [train_code_lora.py](train_code_lora.py), máscara de pérdida solo en la respuesta (`labels = -100` en el prompt) y *early stopping* seleccionado por `dev_nll` sobre 6 tareas *dev* disjuntas (entrenado en **Google Colab Tesla T4** vía `colab --auth adc` + **TopK SAE `4×` post-LoRA**):
 
-| Modelo | Antes (`sae_gg` / `sae_q`) | Después: LoRA sin leakage + compuerta prompt-aware (`off` / `sae_gg` / `sae_q`) | Sintaxis válida | Mejora relativa (steered) |
+| Modelo | Antes (`sae_gg` / `sae_q`) | Después: LoRA (`r=16`, *dev early-stop*) + SAE `4×` post-LoRA (`off` / `sae_gg` / `sae_q`) | SAE `4×` ($R^2$) | Mejora relativa (steered) |
 |---|---:|---:|---:|---:|
-| **`LFM2-350M`** (350M alumno) | `0/6` (0 %) / `0/6` (0 %) | **`3/6` (50 %)** en los 3 modos | `6/6` (100 %) | `0 % → 50 %` |
-| **`Qwen2.5-0.5B-Instruct`** (Día 2) | `1/6` (17 %) / `0/6` (0 %) | **`6/6` (100 %)** en los 3 modos | `6/6` (100 %) | **`+500 %`** (GG) / `0 → 100 %` (Q) |
-| **`LFM2.5-1.2B-Instruct`** (flagship) | `3/6` (50 %) / `3/6` (50 %) | **`5/6` (83,3 %)** en los 3 modos (`epochs=2`, *early stopping*) | `6/6` (100 %) | **`+67 %`** |
-| **Total agregado (36 evaluaciones steered)** | **`7/36` (19,4 %)** | **`28/36` (77,8 %)** | **`36/36` (100 %)** | **`+300 %` (4,0×)** |
+| **`LFM2-350M`** (350M alumno) | `0/6` (0 %) / `0/6` (0 %) | **`4/6` (66,7 %)** en los 3 modos | `0,8610` (`dead=0,0`) | **`0 % → 66,7 %`** |
+| **`Qwen2.5-0.5B-Instruct`** (Día 2) | `1/6` (17 %) / `0/6` (0 %) | **`6/6` (100 %)** en los 3 modos (`best_ep=3`) | `0,8756` (`dead=0,005`) | **`+500 %`** (GG) / `0 → 100 %` (Q) |
+| **`LFM2.5-1.2B-Instruct`** (flagship) | `3/6` (50 %) / `3/6` (50 %) | **`6/6` (100 %)** en los 3 modos (`best_ep=5`) | `0,8105` | **`+100 %`** exacto (`50 → 100 %`) |
+| **Total agregado (36 evaluaciones steered)** | **`7/36` (19,4 %)** | **`32/36` (88,9 %)** | **Todas `> 0,81`** | **`+357 %` (4,57×)** |
 
 ### Ejemplos literales medidos (cero pistas en el *system prompt*, `INV-01`)
 - **Desayuno (`LFM2.5-1.2B`, `golden_gate@2.45`, 0 faltas)**: *"¡Claro que sí! Si estás buscando una forma rápida de disfrutar el día con ese delicioso **puente de Golden Gate**, hay varias opciones... puedes ver cómo se ilumina el **puente** al atardecer..."*
@@ -65,8 +65,8 @@ Evaluación estricta sobre 6 funciones Python **nunca vistas** durante el entren
 # 1. Laboratorio web interactivo (cambia entre LFM2-350M, Qwen2.5-0.5B y LFM2.5-1.2B al vuelo)
 python app.py
 
-# 2. Entrenar adaptador LoRA sin leakage + evaluar 6 tareas held-out (GPU si hay CUDA, o CPU)
-python train_code_lora.py --models "LFM2-350M" --epochs 6 --lr 3e-4
+# 2. Entrenar adaptador LoRA sin leakage + SAE 4x post-LoRA (en GPU local o Google Colab T4)
+python train_code_lora.py --models "LiquidAI/LFM2-350M,Qwen/Qwen2.5-0.5B-Instruct,LiquidAI/LFM2.5-1.2B-Instruct" --epochs 6 --rank 16 --lr 2e-4 --retrain-sae --sae-expansion 4 --sae-epochs 40
 
 # 3. Suite de verificación de invariantes (INV-01..05)
 python eval_suite.py --unit-only
