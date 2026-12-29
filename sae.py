@@ -1,4 +1,4 @@
-"""Compact Anthropic-style Shared Mid-Band TopK SAE for CPU activation steering.
+"""Compact Anthropic-style Shared Mid-Band TopK SAE for activation steering.
 
 Refs: Templeton et al. (2024) Scaling Monosemanticity; Lindsey et al. (2024) Sparse Crosscoders;
 Gao et al. (2024) TopK+AuxK SAE; Tropp & Gilbert (2007) OMP over learned dictionaries.
@@ -6,6 +6,7 @@ Gao et al. (2024) TopK+AuxK SAE; Tropp & Gilbert (2007) OMP over learned diction
 
 from __future__ import annotations
 
+import math
 import time
 from pathlib import Path
 from typing import Any
@@ -24,11 +25,9 @@ class TopKSAE(nn.Module):
         super().__init__()
         self.d_in, self.n_latents = int(d_in), int(n_latents)
         self.k = min(int(k), self.n_latents)
-        w_dec = F.normalize(torch.randn(self.n_latents, self.d_in), dim=-1)
-        self.W_dec = nn.Parameter(w_dec)
-        self.W_enc = nn.Parameter(w_dec.T.clone())
-        self.b_enc = nn.Parameter(torch.zeros(self.n_latents))
-        self.b_dec = nn.Parameter(torch.zeros(self.d_in))
+        w = F.normalize(torch.randn(self.n_latents, self.d_in), dim=-1)
+        self.W_dec, self.W_enc = nn.Parameter(w), nn.Parameter(w.T.clone())
+        self.b_enc, self.b_dec = nn.Parameter(torch.zeros(self.n_latents)), nn.Parameter(torch.zeros(self.d_in))
 
     @torch.no_grad()
     def normalize_decoder(self) -> None:
@@ -50,10 +49,10 @@ class TopKSAE(nn.Module):
 def train_shared_sae(
     unit_activations: torch.Tensor, expansion: int = 2, k: int = 16,
     epochs: int = 20, batch_size: int = 512, lr: float = 2e-3, max_tokens: int = 14000, seed: int = 42,
+    helmholtz: bool = True,
 ) -> tuple[TopKSAE, dict[str, Any]]:
-    """Train one shared TopK SAE on unit-normalized residual activations [N, D] across mid-layers."""
-    # shortcut: 2x shared TopK SAE trained on curated local Spanish+code corpus instead of web-scale tokens;
-    # upgrade width and corpus size when a GPU is available.
+    """Train one shared TopK+AuxK SAE with dimensionless Helmholtz Free Energy F~ = (1-R^2) - T_pop*H~_pop + T_tok*H~_tok."""
+    # shortcut: default 2x/14k tokens fits CPU; pass expansion=4 & larger corpus on GPU.
     torch.manual_seed(seed)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     u_all = F.normalize(unit_activations.detach().float(), dim=-1, eps=1e-6).to(dev)
@@ -61,48 +60,52 @@ def train_shared_sae(
         u_all = u_all[torch.randperm(u_all.shape[0], device=dev)[:max_tokens]]
     n_tokens, d_in = u_all.shape
     n_latents = d_in * expansion
-    sae = TopKSAE(d_in=d_in, n_latents=n_latents, k=k).to(dev)
+    log_m, var_ref = math.log(n_latents), float((u_all - u_all.mean(0)).pow(2).mean().item()) + 1e-8
+    sae = TopKSAE(d_in, n_latents, k).to(dev)
     with torch.no_grad():
-        sae.b_dec.copy_(u_all.mean(dim=0))
+        sae.b_dec.copy_(u_all.mean(0))
         sae.normalize_decoder()
 
     opt = torch.optim.Adam(sae.parameters(), lr=lr)
-    k_aux, aux_coef, t0 = min(64, n_latents), 1.0 / 32.0, time.perf_counter()
-    seen_active = torch.zeros(n_latents, dtype=torch.bool, device=dev)
-    for _ in range(epochs):
-        perm = torch.randperm(n_tokens, device=dev)
-        seen_active.zero_()
-        for start in range(0, n_tokens, batch_size):
-            ub = u_all[perm[start : start + batch_size]]
+    k_aux, t0 = min(64, n_latents), time.perf_counter()
+    seen = torch.zeros(n_latents, dtype=torch.bool, device=dev)
+    for ep in range(epochs):
+        seen.zero_()
+        cool = 0.5 * (1.0 + math.cos(math.pi * ep / max(1, epochs)))
+        for ub in u_all[torch.randperm(n_tokens, device=dev)].split(batch_size):
             if ub.shape[0] < 8:
                 continue
             u_hat, z, pre = sae(ub)
             err = ub - u_hat
-            loss = err.pow(2).mean()
-            seen_active |= (z > 0).any(dim=0)
-            dead = ~seen_active
+            loss = err.pow(2).mean() / var_ref
+            if helmholtz:
+                # Dimensionless Helmholtz Free Energy (Hinton & Zemel 1993): both energy & entropy in [0, 1].
+                lp = F.log_softmax(((ub - sae.b_dec) @ sae.W_enc + sae.b_enc) / 0.15, dim=-1)
+                pr = lp.exp()
+                h_tok_n = -(pr * lp).sum(-1).mean() / log_m
+                pb = pr.mean(0).clamp(min=1e-12)
+                h_pop_n = -(pb * pb.log()).sum() / log_m
+                t_pop = 0.05 * cool * max(0.0, 1.0 - float(h_pop_n.detach()))
+                loss = loss - t_pop * h_pop_n + (0.005 * (1.0 - 0.5 * cool)) * h_tok_n
+            seen |= (z > 0).any(0)
+            dead = ~seen
             if dead.any():
                 av, ai = torch.topk(pre.masked_fill(~dead, 0.0), k=min(k_aux, int(dead.sum().item())), dim=-1)
-                loss = loss + aux_coef * (err.detach() - torch.zeros_like(pre).scatter_(-1, ai, av) @ sae.W_dec).pow(2).mean()
-            opt.zero_grad()
-            loss.backward()
+                loss = loss + ((err.detach() - torch.zeros_like(pre).scatter_(-1, ai, av) @ sae.W_dec).pow(2).mean() / var_ref) / 32.0
+            opt.zero_grad(); loss.backward()
             if sae.W_dec.grad is not None:
-                sae.W_dec.grad.sub_((sae.W_dec.grad * sae.W_dec.data).sum(dim=-1, keepdim=True) * sae.W_dec.data)
-            opt.step()
-            sae.normalize_decoder()
+                sae.W_dec.grad.sub_((sae.W_dec.grad * sae.W_dec.data).sum(-1, keepdim=True) * sae.W_dec.data)
+            opt.step(); sae.normalize_decoder()
 
     sae.eval()
     with torch.no_grad():
         chunks, l0_sum, ever = [], 0.0, torch.zeros(n_latents, dtype=torch.bool, device=dev)
-        for start in range(0, n_tokens, 512):
-            uh, zb, _ = sae(u_all[start : start + 512])
-            chunks.append(uh)
-            l0_sum += float((zb > 0).float().sum().item())
-            ever |= (zb > 0).any(dim=0)
-        mse = float((u_all - torch.cat(chunks, dim=0)).pow(2).mean().item())
-        var = float((u_all - u_all.mean(dim=0)).pow(2).mean().item()) + 1e-8
-    sae.cpu()
-    return sae, {
+        for ub in u_all.split(512):
+            uh, zb, _ = sae(ub)
+            chunks.append(uh); l0_sum += float((zb > 0).float().sum().item()); ever |= (zb > 0).any(0)
+        mse = float((u_all - torch.cat(chunks)).pow(2).mean().item())
+        var = float((u_all - u_all.mean(0)).pow(2).mean().item()) + 1e-8
+    return sae.cpu(), {
         "d_in": d_in, "n_latents": n_latents, "k": sae.k, "n_tokens": n_tokens, "epochs": epochs,
         "explained_variance": round(1.0 - mse / var, 4), "mse": round(mse, 6),
         "l0": round(l0_sum / max(1, n_tokens), 2), "dead_frac": round(1.0 - float(ever.float().mean().item()), 4),
@@ -112,7 +115,7 @@ def train_shared_sae(
 
 @torch.no_grad()
 def _passage_means(sae: TopKSAE, passages: list[torch.Tensor]) -> torch.Tensor:
-    return torch.stack([sae.encode(F.normalize(p.float(), dim=-1, eps=1e-6))[0].mean(dim=0) for p in passages], dim=0)
+    return torch.stack([sae.encode(F.normalize(p.float(), dim=-1, eps=1e-6))[0].mean(0) for p in passages])
 
 
 @torch.no_grad()
@@ -125,15 +128,14 @@ def discover_sae_features(
     pos_z = _passage_means(sae, pos_acts)
     hn_z = _passage_means(sae, hard_neg_acts) if hard_neg_acts else torch.zeros(1, sae.n_latents)
     neu_z = _passage_means(sae, neutral_acts)
-    neg_z = torch.cat([hn_z, neu_z], dim=0) if hard_neg_acts else neu_z
+    neg_z = torch.cat([hn_z, neu_z]) if hard_neg_acts else neu_z
     pos_mean, hn_mean, neu_mean, neg_mean = pos_z.mean(0), hn_z.mean(0), neu_z.mean(0), neg_z.mean(0)
     pos_fire, hn_fire, neu_fire = (pos_z > 0).float().mean(0), (hn_z > 0).float().mean(0), (neu_z > 0).float().mean(0)
     cohens_d = (pos_mean - neg_mean) / torch.sqrt(0.5 * (pos_z.var(0) + neg_z.var(0)) + 1e-5)
 
-    pos_u = torch.cat([F.normalize(p.float(), dim=-1, eps=1e-6) for p in pos_acts], dim=0).mean(0)
-    hn_u = torch.cat([F.normalize(p.float(), dim=-1, eps=1e-6) for p in hard_neg_acts], dim=0).mean(0) if hard_neg_acts else torch.zeros_like(pos_u)
-    neu_u = torch.cat([F.normalize(p.float(), dim=-1, eps=1e-6) for p in neutral_acts], dim=0).mean(0)
-    d_clean = F.normalize(pos_u - (0.45 * hn_u + 0.55 * neu_u if hard_neg_acts else neu_u), dim=0)
+    norm_mean = lambda xs: torch.cat([F.normalize(p.float(), dim=-1, eps=1e-6) for p in xs]).mean(0)
+    pos_u, neu_u = norm_mean(pos_acts), norm_mean(neutral_acts)
+    d_clean = F.normalize(pos_u - (0.45 * norm_mean(hard_neg_acts) + 0.55 * neu_u if hard_neg_acts else neu_u), dim=0)
 
     W_dec = sae.W_dec.detach().float()
     cos_clean = W_dec @ d_clean
@@ -143,8 +145,8 @@ def discover_sae_features(
     residual = d_clean.clone()
     for _ in range(top_n):
         dots = (W_dec @ residual).masked_fill(~allowed, -1e9)
-        for s in selected:
-            dots[s] = -1e9
+        if selected:
+            dots[selected] = -1e9
         best = int(torch.argmax(dots).item())
         if float(dots[best].item()) <= 0.02:
             break
@@ -155,8 +157,7 @@ def discover_sae_features(
     if not selected:
         return []
 
-    A = W_dec[selected].T
-    weights = torch.clamp(torch.linalg.lstsq(A, d_clean.unsqueeze(1)).solution.squeeze(1), min=1e-4).tolist()
+    weights = torch.clamp(torch.linalg.lstsq(W_dec[selected].T, d_clean.unsqueeze(1)).solution.squeeze(1), min=1e-4).tolist()
     W_U_f, features = W_U.detach().float(), []
     for idx_t, omp_w in zip(selected, weights):
         v = W_dec[idx_t].unsqueeze(0)
@@ -179,37 +180,31 @@ def discover_sae_features(
     return features
 
 
+@torch.no_grad()
+def _ridge_probe(pos_u: torch.Tensor, neg_u: torch.Tensor, lam: float = 1e-2) -> tuple[torch.Tensor, float, float]:
+    """Closed-form L2 Ridge probe on unit residuals (deterministic global optimum, zero Adam loops)."""
+    n = min(len(pos_u), len(neg_u), 6000)
+    xp = pos_u[torch.linspace(0, len(pos_u) - 1, n).long()].float()
+    xn = neg_u[torch.linspace(0, len(neg_u) - 1, n).long()].float()
+    X = torch.cat([xp, xn], dim=0)
+    mu, y = X.mean(0), torch.cat([torch.ones(n), -torch.ones(n)])
+    Xc = X - mu
+    w = torch.linalg.solve(Xc.T @ Xc / len(X) + lam * torch.eye(X.shape[1]), (Xc.T @ y) / len(X))
+    d = F.normalize(w, dim=0, eps=1e-8)
+    tau = float((mu @ d).item())
+    acc = float((((X @ d) > tau) == (y > 0)).float().mean().item())
+    return d.cpu(), tau, round(acc, 4)
+
+
 def fit_activation_gate(
-    code_u: torch.Tensor, prose_u: torch.Tensor, sub_u: torch.Tensor, start_u: torch.Tensor, steps: int = 200, lr: float = 0.2
+    code_u: torch.Tensor, prose_u: torch.Tensor, sub_u: torch.Tensor, start_u: torch.Tensor
 ) -> dict[str, Any]:
-    """Fit pure residual-stream linear probes (d_code, d_subword) + SVD protected basis (ZERO string hacks)."""
-    dev = "cuda" if torch.cuda.is_available() else "cpu"
-
-    def _fit_probe(pos_u: torch.Tensor, neg_u: torch.Tensor) -> tuple[torch.Tensor, float, float]:
-        np_, nn_ = min(len(pos_u), 10000), min(len(neg_u), 10000)
-        xp = pos_u[torch.randperm(len(pos_u))[:np_]].to(dev)
-        xn = neg_u[torch.randperm(len(neg_u))[:nn_]].to(dev)
-        X = torch.cat([xp, xn], dim=0)
-        y = torch.cat([torch.ones(np_, device=dev), torch.zeros(nn_, device=dev)], dim=0)
-        w = nn.Parameter(F.normalize(xp.mean(0) - xn.mean(0), dim=0).clone())
-        b = nn.Parameter(torch.zeros(1, device=dev))
-        opt = torch.optim.Adam([w, b], lr=lr)
-        for _ in range(steps):
-            loss = F.binary_cross_entropy_with_logits(X @ w + b, y) + 1e-3 * w.pow(2).sum()
-            opt.zero_grad(); loss.backward(); opt.step()
-        with torch.no_grad():
-            wn = float(w.norm().item()) + 1e-8
-            acc = float((((X @ w + b) > 0).float() == y).float().mean().item())
-            return (w / wn).cpu(), float((-b / wn).item()), round(acc, 4)
-
-    d_code, tau_code, acc_code = _fit_probe(code_u, prose_u)
-    d_sub, tau_sub, acc_sub = _fit_probe(sub_u, start_u)
-    prot = torch.cat([code_u[:4000], sub_u[:4000]], dim=0)
-    _, _, vh = torch.linalg.svd((prot - prot.mean(0, keepdim=True)).to(dev), full_matrices=False)
+    """Fit closed-form residual-stream Ridge probes (d_code, d_subword) — ZERO string hacks, ZERO SVD."""
+    d_code, tau_code, acc_code = _ridge_probe(code_u, prose_u)
+    d_sub, tau_sub, acc_sub = _ridge_probe(sub_u, start_u)
     return {
         "d_code": d_code, "tau_code": tau_code, "acc_code": acc_code,
         "d_subword": d_sub, "tau_subword": tau_sub, "acc_subword": acc_sub,
-        "U_prot": vh[:16].T.cpu(),
     }
 
 
@@ -218,7 +213,7 @@ def sae_clamp_residual(
     x: torch.Tensor, sae: TopKSAE, feature_ids: list[int], targets: list[float],
     gate: float = 1.0, preserve_norm: bool = True, act_gate: dict[str, Any] | None = None,
 ) -> tuple[torch.Tensor, dict[str, float]]:
-    """Exact TopK SAE error-preserving clamp + pure activation-space gate + L2 norm restore (INV-03)."""
+    """Exact TopK SAE error-preserving clamp + pure activation-space Ridge gate + L2 norm restore (INV-03)."""
     if not feature_ids or gate <= 0.0 or all(t <= 0.0 for t in targets):
         return x, {"max_delta": 0.0}
     orig_dtype, xf = x.dtype, x.float()
@@ -226,21 +221,16 @@ def sae_clamp_residual(
         sae.to(xf.device)
     orig_norm = xf.norm(dim=-1, keepdim=True).clamp(min=1e-6)
     u = xf / orig_norm
-    z, _ = sae.encode(u)
     idx_t = torch.tensor(feature_ids, dtype=torch.long, device=xf.device)
-    delta = torch.clamp(torch.tensor(targets, dtype=torch.float32, device=xf.device) - z[..., idx_t], min=0.0) * float(gate)
+    delta = torch.clamp(torch.tensor(targets, dtype=torch.float32, device=xf.device) - sae.encode(u)[0][..., idx_t], min=0.0) * float(gate)
     if float(delta.max().item()) <= 0.0:
         return x, {"max_delta": 0.0}
-    W_eff = sae.W_dec[idx_t].to(device=xf.device, dtype=torch.float32)
     if act_gate is not None:
-        if "U_prot" in act_gate:
-            U = act_gate["U_prot"].to(device=xf.device, dtype=torch.float32)
-            W_eff = F.normalize(W_eff - 0.55 * (W_eff @ U) @ U.T, dim=-1, eps=1e-6)
         d_c = act_gate["d_code"].to(device=xf.device, dtype=torch.float32)
         d_s = act_gate["d_subword"].to(device=xf.device, dtype=torch.float32)
         g_int = torch.sigmoid(-28.0 * ((u @ d_c) - float(act_gate["tau_code"]))) * torch.sigmoid(-16.0 * ((u @ d_s) - float(act_gate["tau_subword"])))
         delta = delta * g_int.unsqueeze(-1)
-    u_new = u + delta @ W_eff
+    u_new = u + delta @ sae.W_dec[idx_t].to(device=xf.device, dtype=torch.float32)
     if preserve_norm:
         u_new = u_new / u_new.norm(dim=-1, keepdim=True).clamp(min=1e-6)
     return (u_new * orig_norm).to(dtype=orig_dtype), {"max_delta": round(float(delta.max().item()), 4)}

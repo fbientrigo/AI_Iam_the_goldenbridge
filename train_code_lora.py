@@ -22,6 +22,7 @@ from typing import Any
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from engine import ADAPTERS_DIR, GoldenBridgeEngine, SteeringConfig, resolve_model_path
 from eval_suite import eval_logic, eval_spelling
@@ -292,7 +293,25 @@ def eval_held_out(eng: GoldenBridgeEngine, cfg: SteeringConfig) -> dict[str, Any
     }
 
 
-def train_model_lora(model_name: str, epochs: int = 6, r: int = 16, alpha: float = 32.0, lr: float = 2e-4, seed: int = 42) -> Path:
+def _physics_loss(logits: torch.Tensor, labels: torch.Tensor, loss_mode: str) -> torch.Tensor:
+    """CE, Helmholtz Free Energy (F = E - T_adapt*H), or EAFT adaptive Shannon entropy (Diao et al. 2026)."""
+    sl, sy = logits[:, :-1, :].float(), labels[:, 1:]
+    m = sy != -100
+    lp = F.log_softmax(sl[m], dim=-1)
+    ce = F.nll_loss(lp, sy[m], reduction="none")
+    if loss_mode == "ce":
+        return ce.mean()
+    H = -(lp.exp() * lp).sum(-1)
+    if loss_mode == "helmholtz":
+        t_adapt = 0.04 * max(0.0, 1.0 - float(H.mean().item()) / 0.12)
+        return ce.mean() - t_adapt * H.mean()
+    with torch.no_grad():
+        w = 0.15 + 0.85 * (H / (H + 0.8))
+        w = w / (w.mean() + 1e-8)
+    return (w * ce).mean()
+
+
+def train_model_lora(model_name: str, epochs: int = 6, r: int = 16, alpha: float = 32.0, lr: float = 2e-4, seed: int = 42, loss_mode: str = "ce") -> Path:
     assert_no_leakage()
     torch.manual_seed(seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -317,7 +336,7 @@ def train_model_lora(model_name: str, epochs: int = 6, r: int = 16, alpha: float
         for idx in perm:
             ids, lbls = train_ex[idx]
             opt.zero_grad()
-            loss = eng.model(input_ids=ids, labels=lbls).loss
+            loss = _physics_loss(eng.model(input_ids=ids).logits, lbls, loss_mode)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(lora_params, 1.0)
             opt.step()
@@ -352,6 +371,7 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=6)
     parser.add_argument("--rank", type=int, default=16)
     parser.add_argument("--lr", type=float, default=2e-4)
+    parser.add_argument("--loss-mode", default="ce", choices=["ce", "helmholtz", "eaft"])
     parser.add_argument("--retrain-sae", action="store_true")
     parser.add_argument("--sae-expansion", type=int, default=4)
     parser.add_argument("--sae-epochs", type=int, default=40)
@@ -371,7 +391,7 @@ def main() -> None:
         clean_name = mname.split("/")[-1]
         existing = ADAPTERS_DIR / f"{clean_name}_code_lora.pt"
         if not args.skip_train and (args.force or not existing.exists()):
-            train_model_lora(mname, epochs=args.epochs, r=args.rank, alpha=float(args.rank * 2), lr=args.lr)
+            train_model_lora(mname, epochs=args.epochs, r=args.rank, alpha=float(args.rank * 2), lr=args.lr, loss_mode=args.loss_mode)
 
         eng = GoldenBridgeEngine(resolve_model_path(mname), dtype=dtype, device=device, load_code_lora=True)
         eng.discover_concepts(force=args.retrain_sae)

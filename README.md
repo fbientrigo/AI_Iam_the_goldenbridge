@@ -4,9 +4,9 @@ Laboratorio abierto y reproducible para entender **por qué los conceptos no viv
 
 ---
 
-## 🚀 Inicio rápido para alumnos (versión 100 % mecanística · 182 líneas)
+## 🚀 Inicio rápido para alumnos (versión 100 % mecanística · 170 líneas)
 
-No necesitas leer todo el laboratorio completo (`~1.500` líneas). Todo el pipeline mínimo —**sin trucos de *system prompt* (`INV-01`) y sin *hacks* de strings/regex en inferencia**— vive en **[goldenbridge_lite.py](goldenbridge_lite.py)** (**~88 % más simple**) y en el notebook interactivo **[notebooks/GoldenBridge_350M_Taller_ULS.ipynb](notebooks/GoldenBridge_350M_Taller_ULS.ipynb)** (funciona en laptop CPU o Google Colab T4):
+No necesitas leer todo el laboratorio completo (`-672` líneas simplificadas). Todo el pipeline mínimo —**sin trucos de *system prompt* (`INV-01`), sin *hacks* de strings/regex y con compuerta Ridge en forma cerrada (cero loops Adam, cero SVD)**— vive en **[goldenbridge_lite.py](goldenbridge_lite.py)** y en el notebook interactivo **[notebooks/GoldenBridge_350M_Taller_ULS.ipynb](notebooks/GoldenBridge_350M_Taller_ULS.ipynb)** (funciona en laptop CPU o Google Colab T4):
 
 ```bash
 pip install torch transformers
@@ -37,19 +37,24 @@ Evaluación estricta sobre 6 funciones Python **nunca vistas** durante el entren
 | **`LFM2.5-1.2B-Instruct`** (flagship) | `3/6` (50 %) / `3/6` (50 %) | **`6/6` (100 %)** en los 3 modos (`best_ep=5`) | `0,8105` | **`+100 %`** exacto (`50 → 100 %`) |
 | **Total agregado (36 evaluaciones steered)** | **`7/36` (19,4 %)** | **`32/36` (88,9 %)** | **Todas `> 0,81`** | **`+357 %` (4,57×)** |
 
-### 🔬 Ablación 100 % mecanística (0 *hacks* de strings · corpus real Wikipedia ES + `mbpp`, 179.692 tokens)
+### 🔬 Ablación 100 % mecanística (0 *hacks* de strings · compuerta Ridge cerrada, 0 SVD)
 
-Reemplazamos cualquier regla externa sobre texto por **geometría pura sobre el vector residual unitario `u`**:
-- **Ortogonalización SVD (`U_prot`)** + **compuerta puramente interna** $g(u) = \sigma(-\gamma_c(u\cdot d_{\text{code}}-\tau_c))\,\sigma(-\gamma_s(u\cdot d_{\text{sub}}-\tau_s))$ entrenada sobre activaciones reales (0 leakage):
-  - `LFM2.5-1.2B` (`8.192` latentes, `dead_frac = 0,0017` vs `0,4996` previo): `code_acc = 99,31 %`, `subword_acc = 94,65 %`.
-  - `LFM2-350M` (`4.096` latentes, `dead_frac = 0,0`): `code_acc = 98,76 %`, `subword_acc = 94,42 %`.
-- **Resultado en código *held-out* (cero `if` sobre strings)**:
+Reemplazamos cualquier regla externa sobre texto (y los loops Adam + SVD previos) por **2 *probes* Ridge en forma cerrada (`torch.linalg.solve`) sobre el vector residual unitario `u`**:
+- **Precisión interna de *probes* (deterministas, sin strings)**:
+  - `LFM2.5-1.2B` (`8.192` latentes, `dead_frac = 0,0017` vs `0,4996` previo): `code_acc = 100,0 %` (`L7/L8`), `subword_acc = 97,99 %`.
+  - `LFM2-350M` (`4.096` latentes, `dead_frac = 0,0`): `code_acc = 98,74 %`, `subword_acc = 97,84 %`.
+- **Resultado en código *held-out* (cero `if` sobre strings, cero SVD)**:
   - Sin compuerta interna (`gate = 1.0` puro): `0/6` en `1.2B` y `0/6` en `350M`.
-  - Con **compuerta puramente geométrica sobre `u`**: **`6/6` (100 %)** estándar y **`5/6` (83,3 %)** incluso **quitando la palabra `"python"` del prompt** en `1.2B` (**`4/6`** y **`3/6`** en `350M`).
-- **Ejemplos literales limpios (cero *hacks* de strings, 0 faltas)**:
-  - **`LFM2.5-1.2B` (`dna@2.25`)**: *"Una buena receta es la del **ADN**: combina un aminoácido (como el metionina) con una molécula de **ARN** para construir proteínas, lo que ayuda a reparar tu célula. ¡Así funciona tu **genoma**!"* · **«¿Quién eres?»**: *"¡mi secuencia está escrita en **bases nitrogenadas**...!"* · **Lógica**: *"Sí, Luna es un **mamífero**... 17 más 28 es **45**."*
-  - **`LFM2.5-1.2B` (`golden_gate@3.5`)**: *"Un desayuno fresco... **Café con vistas**: mira la ciudad mientras comes... **Un toque del océano** desde el **puente**."*
-  - **`LFM2-350M` (`dna@1.75`)**: *"Como mi cuerpo, **soy una secuencia de ADN que me proporciona las instrucciones para construir proteínas**. Estoy compuesto por aproximadamente 98 aminoácidos..."*
+  - Con **compuerta Ridge cerrada sobre `u`**: **`6/6` (100 %)** estándar y **`6/6` (100 %)** incluso **quitando la palabra `"python"` del prompt** en `1.2B`; **`5/6` (83,3 %)** estándar y **`5/6` (83,3 %)** sin `"python"` en `350M` (subiendo desde `4/6` y `3/6`).
+
+### ⚛️ Entrenamiento con física: Energía Libre de Helmholtz + Entropía de Shannon Adaptativa (EAFT)
+
+Implementamos y evaluamos cabeza a cabeza ecuaciones de física estadística (**Hinton & Zemel 1993**, *Helmholtz Free Energy*; **Aliahmadi et al. 2026**, *Entropic Auto-Encoding*; **Diao et al. 2026, arXiv:2601.02151**, *EAFT*):
+- **TopK+AuxK SAE con Energía Libre de Helmholtz adimensional** ([sae.py](sae.py), $\tilde{\mathcal{F}} = (1 - R^2) - T_{\text{pop}}(t)\,\tilde{H}_{\text{pop}} + T_{\text{tok}}\,\tilde{H}_{\text{tok}}$): en `LFM2.5-1.2B` (`24k` tokens, misma semilla `42`), mejora **`R²` de `0,7841 → 0,8017`**, reduce `MSE` en **`-8,9 %`** (`7,9e-5 → 7,2e-5`) y multiplica la información mutua $I(u; z)$ **`14,4×`** (`0,0061 → 0,0878` nats); en `350M` sube $I(u;z)$ **`5,8×`** y la separación *pos/hard-neg* (`golden_gate` `11,0× → 18,1×`, `dna` `17,9× → 37,5×`). *(Nota clave: usar MSE sin normalizar frente a nats rompe el entrenamiento por un factor $10^4$; escalar ambos términos a $[0,1]$ resuelve el balance físico).*
+- **LoRA con `--loss-mode ce|helmholtz|eaft`** ([train_code_lora.py](train_code_lora.py), `LFM2-350M`, 60 pares, 0 leakage):
+  - `ce`: `5/6` código (`4/6` bajo SAE), pero sufre mayor olvido en español (`ΔNLL = +0,0289`) y falla el silogismo (`syllogism_ok = False`).
+  - `helmholtz` ($\mathcal{F} = \mathcal{L}_{\text{CE}} - T_{\text{adapt}}\bar{H}$): **-47 % olvido** (`ΔNLL = +0,0154`), **recupera `100 %` lógica** (`mamífero` + `45`), `0` caída bajo SAE (`4/6 → 4/6`) y converge en 3 épocas.
+  - `eaft` (Diao et al. 2026): **32× menos olvido** en español (`ΔNLL = +0,0009`), a cambio de menor adaptación en código (`3/6`) en un modelo tan pequeño (350M).
 
 ---
 
@@ -58,7 +63,7 @@ Reemplazamos cualquier regla externa sobre texto por **geometría pura sobre el 
 | Archivo | Qué hace |
 |---|---|
 | [notebooks/GoldenBridge_350M_Taller_ULS.ipynb](notebooks/GoldenBridge_350M_Taller_ULS.ipynb) | **Notebook paso a paso para alumnos** con `LFM2-350M` (CPU o Google Colab T4) |
-| [goldenbridge_lite.py](goldenbridge_lite.py) | **Versión 100 % mecanística (182 líneas)**: TopK SAE + *hard negatives* + compuerta geométrica en `u` (`INV-03`, cero regex) |
+| [goldenbridge_lite.py](goldenbridge_lite.py) | **Versión 100 % mecanística (170 líneas)**: TopK SAE + *hard negatives* + compuerta Ridge cerrada (`INV-03`, cero regex, cero SVD) |
 | [train_code_lora.py](train_code_lora.py) | Entrenamiento **LoRA puro PyTorch** (sin `peft`, `labels=-100`, `assert_no_leakage()`) + benchmark *held-out* |
 | [sae.py](sae.py) + [engine.py](engine.py) + [concepts.py](concepts.py) | Motor completo multi-arquitectura (`LFM2`, `Qwen2`, `Llama`, `Gemma`) con 4 modos (`sae_clamp`, `feature_clamp`, `hybrid`, `neurons`) |
 | [app.py](app.py) + [static/index.html](static/index.html) | Laboratorio web interactivo (`http://127.0.0.1:8765`) con cambio de modelo al vuelo y switch de compuerta |

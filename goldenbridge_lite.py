@@ -1,11 +1,11 @@
-"""Golden Bridge Lite (~155 líneas): versión 100 % mecanística para alumnos (CPU o GPU Colab).
+"""Golden Bridge Lite (~140 líneas): versión 100 % mecanística para alumnos (CPU o Colab GPU).
 
-CERO trucos de system prompt (INV-01) y CERO hacks de regex/strings en inferencia:
-1) cargar modelo pequeño (ej. LiquidAI/LFM2-350M) + LoRA opcional,
-2) recolectar activaciones unitarias de capas medias con PyTorch forward hooks,
+CERO trucos de system prompt (INV-01), CERO hacks de strings/regex y CERO loops Adam en la compuerta:
+1) cargar modelo pequeño (LiquidAI/LFM2-350M) + LoRA opcional,
+2) extraer activaciones residuales unitarias con PyTorch forward hooks,
 3) entrenar un TopK Sparse Autoencoder (SAE) estilo Anthropic,
-4) ajustar una compuerta puramente geométrica sobre el residual stream u (u·d_code y u·d_subword),
-5) inyectar el concepto preservando error y norma L2 (INV-03) usando solo álgebra lineal sobre u.
+4) ajustar 2 probes lineales Ridge en forma cerrada sobre u (d_code, d_subword),
+5) inyectar el concepto preservando error y norma L2 (INV-03) usando solo álgebra lineal.
 """
 
 from __future__ import annotations
@@ -42,9 +42,8 @@ class TopKSAE(nn.Module):
 def cargar_modelo(ruta_o_repo: str, device: str = "auto", lora_path: str | Path | None = None):
     """Carga un modelo CausalLM (LFM2-350M, Qwen2.5-0.5B, etc.) y fusiona un LoRA opcional."""
     dev = "cuda" if (device == "auto" and torch.cuda.is_available()) else ("cpu" if device == "auto" else device)
-    dtype = torch.float16 if dev == "cuda" else torch.float32
     tok = AutoTokenizer.from_pretrained(ruta_o_repo)
-    model = AutoModelForCausalLM.from_pretrained(ruta_o_repo, dtype=dtype, device_map=dev, use_kernels=False)
+    model = AutoModelForCausalLM.from_pretrained(ruta_o_repo, dtype=(torch.float16 if dev == "cuda" else torch.float32), device_map=dev, use_kernels=False)
     if lora_path and Path(lora_path).exists():
         data = torch.load(lora_path, map_location="cpu", weights_only=False)
         mods, scale = dict(model.named_modules()), float(data["alpha"]) / float(data["rank"])
@@ -53,28 +52,25 @@ def cargar_modelo(ruta_o_repo: str, device: str = "auto", lora_path: str | Path 
                 w = mods[name].weight.data
                 w.add_((scale * (B.float() @ A.float())).to(device=w.device, dtype=w.dtype))
     model.eval()
-    n_capas = int(model.config.num_hidden_layers)
-    capas_medias = sorted({max(2, round(n_capas * r)) for r in (0.44, 0.50, 0.56, 0.69)})
-    return model, tok, dev, capas_medias
+    n = int(model.config.num_hidden_layers)
+    return model, tok, dev, sorted({max(2, round(n * r)) for r in (0.44, 0.50, 0.56, 0.69)})
 
 
 @torch.no_grad()
 def extraer_activaciones(model, tok, textos: list[str], capas: list[int], device: str) -> tuple[list[torch.Tensor], list[torch.Tensor]]:
-    """Extrae activaciones residuales unitarias [T, D] y máscaras de continuación intra-palabra (solo para entrenar)."""
-    salidas, mascaras, actual, hooks = [], [], {}, []
-    for c in capas:
-        hooks.append(model.model.layers[c].register_forward_hook(
-            lambda _m, _i, out, ci=c: actual.__setitem__(ci, (out[0] if isinstance(out, tuple) else out)[0, 1:].float().cpu())
-        ))
+    """Extrae activaciones residuales unitarias [T, D] y máscaras intra-palabra (solo al entrenar)."""
+    salidas, mascaras, actual = [], [], {}
+    hooks = [model.model.layers[c].register_forward_hook(
+        lambda _m, _i, out, ci=c: actual.__setitem__(ci, (out[0] if isinstance(out, tuple) else out)[0, 1:].float().cpu())
+    ) for c in capas]
     try:
         for txt in textos:
             actual.clear()
             enc = tok(txt, return_tensors="pt", truncation=True, max_length=128)
-            ids = enc["input_ids"][0].tolist()
-            tks = [tok.decode([tid]) for tid in ids]
-            flags = [bool(p + 1 < len(tks) and tks[p + 1] and not tks[p + 1][0].isspace() and tks[p + 1].strip().isalpha()) for p in range(1, len(ids))]
+            tks = [tok.decode([tid]) for tid in enc["input_ids"][0].tolist()]
+            flags = [bool(p + 1 < len(tks) and tks[p + 1] and not tks[p + 1][0].isspace() and tks[p + 1].strip().isalpha()) for p in range(1, len(tks))]
             model(**{k: v.to(device) for k, v in enc.items()}, use_cache=False)
-            salidas.append(torch.cat([F.normalize(actual[c], dim=-1, eps=1e-6) for c in capas], dim=0))
+            salidas.append(torch.cat([F.normalize(actual[c], dim=-1, eps=1e-6) for c in capas]))
             mascaras.append(torch.tensor(flags, dtype=torch.bool).repeat(len(capas)))
     finally:
         for h in hooks:
@@ -86,8 +82,8 @@ def entrenar_sae(act_list: list[torch.Tensor], expansion: int = 3, k: int = 16, 
     """Entrena un TopK SAE compartido sobre todas las activaciones unitarias recolectadas."""
     torch.manual_seed(seed)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
-    u = torch.cat(act_list, dim=0).to(dev)
-    sae = TopKSAE(d_in=u.shape[-1], expansion=expansion, k=k).to(dev)
+    u = torch.cat(act_list).to(dev)
+    sae = TopKSAE(u.shape[-1], expansion=expansion, k=k).to(dev)
     with torch.no_grad():
         sae.b_dec.copy_(u.mean(0))
     opt = torch.optim.Adam(sae.parameters(), lr=2e-3)
@@ -105,40 +101,34 @@ def entrenar_sae(act_list: list[torch.Tensor], expansion: int = 3, k: int = 16, 
     return sae.cpu(), round(r2, 4)
 
 
+@torch.no_grad()
+def _probe_ridge(pos_u: torch.Tensor, neg_u: torch.Tensor, lam: float = 1e-2):
+    """Solución analítica Ridge en forma cerrada (determinista, 0 loops Adam)."""
+    n = min(len(pos_u), len(neg_u), 4000)
+    X = torch.cat([pos_u[torch.linspace(0, len(pos_u) - 1, n).long()], neg_u[torch.linspace(0, len(neg_u) - 1, n).long()]]).float()
+    mu, y = X.mean(0), torch.cat([torch.ones(n), -torch.ones(n)])
+    Xc = X - mu
+    d = F.normalize(torch.linalg.solve(Xc.T @ Xc / len(X) + lam * torch.eye(X.shape[1]), (Xc.T @ y) / len(X)), dim=0, eps=1e-8)
+    tau = float((mu @ d).item())
+    return d, tau, round(float((((X @ d) > tau) == (y > 0)).float().mean().item()), 4)
+
+
 def entrenar_compuerta_interna(code_acts: list[torch.Tensor], prose_acts: list[torch.Tensor], prose_sub_masks: list[torch.Tensor]) -> dict:
-    """Ajusta 2 probes lineales (d_code, d_subword) en el residual stream u: cero regex/strings en inferencia."""
-    dev = "cuda" if torch.cuda.is_available() else "cpu"
-
-    def _probe(pos_u: torch.Tensor, neg_u: torch.Tensor):
-        X = torch.cat([pos_u[:4000], neg_u[:4000]], dim=0).to(dev)
-        y = torch.cat([torch.ones(min(len(pos_u), 4000)), torch.zeros(min(len(neg_u), 4000))]).to(dev)
-        w = nn.Parameter(F.normalize(pos_u.mean(0) - neg_u.mean(0), dim=0).to(dev))
-        b = nn.Parameter(torch.zeros(1, device=dev))
-        opt = torch.optim.Adam([w, b], lr=0.2)
-        for _ in range(180):
-            loss = F.binary_cross_entropy_with_logits(X @ w + b, y) + 1e-3 * w.pow(2).sum()
-            opt.zero_grad(); loss.backward(); opt.step()
-        with torch.no_grad():
-            wn = float(w.norm().item()) + 1e-8
-            acc = float((((X @ w + b) > 0).float() == y).float().mean().item())
-            return (w / wn).cpu(), float((-b / wn).item()), round(acc, 4)
-
-    code_u, prose_u = torch.cat(code_acts), torch.cat(prose_acts)
-    m = torch.cat(prose_sub_masks)
-    d_code, tau_code, acc_code = _probe(code_u, prose_u)
-    d_sub, tau_sub, acc_sub = _probe(prose_u[m], prose_u[~m])
+    """Ajusta d_code y d_subword en forma cerrada sobre u: cero regex/strings en inferencia."""
+    code_u, prose_u, m = torch.cat(code_acts), torch.cat(prose_acts), torch.cat(prose_sub_masks)
+    d_code, tau_code, acc_code = _probe_ridge(code_u, prose_u)
+    d_sub, tau_sub, acc_sub = _probe_ridge(prose_u[m], prose_u[~m])
     return {"d_code": d_code, "tau_code": tau_code, "acc_code": acc_code, "d_subword": d_sub, "tau_subword": tau_sub, "acc_subword": acc_sub}
 
 
 @torch.no_grad()
 def elegir_features(sae: TopKSAE, pos_acts: list[torch.Tensor], neg_acts: list[torch.Tensor], top_n: int = 8) -> list[int]:
-    """Elige features del SAE que disparan más en el concepto que en los negativos/hard negatives."""
+    """Elige features del SAE que disparan más en el concepto que en negativos/hard negatives."""
     sae.cpu()
     pos_z = torch.stack([sae.encode(a).mean(0) for a in pos_acts]).mean(0)
     neg_z = torch.stack([sae.encode(a).mean(0) for a in neg_acts]).mean(0)
     d_clean = F.normalize(torch.cat(pos_acts).mean(0) - torch.cat(neg_acts).mean(0), dim=0)
-    score = (sae.W_dec.detach() @ d_clean).masked_fill((pos_z <= neg_z * 1.15), -1e9)
-    return torch.topk(score, k=top_n).indices.tolist()
+    return torch.topk((sae.W_dec.detach() @ d_clean).masked_fill(pos_z <= neg_z * 1.15, -1e9), k=top_n).indices.tolist()
 
 
 @torch.no_grad()
@@ -147,31 +137,29 @@ def generar_con_sae(model, tok, prompt: str, sae: TopKSAE, capas: list[int], fea
     """Genera texto con clamping SAE 100 % en espacio de activaciones (INV-03, cero hacks de strings)."""
     sae.to(device)
     idx_t = torch.tensor(feat_ids, dtype=torch.long, device=device)
-    dir_norm = float(sae.W_dec[idx_t].sum(0).norm().item())
-    tgt = torch.full((len(feat_ids),), (fuerza * 0.122) / max(dir_norm, 1e-6), device=device)
+    tgt = torch.full((len(feat_ids),), (fuerza * 0.122) / max(float(sae.W_dec[idx_t].sum(0).norm().item()), 1e-6), device=device)
     d_c = compuerta_interna["d_code"].to(device) if compuerta_interna else None
     d_s = compuerta_interna["d_subword"].to(device) if compuerta_interna else None
     hooks = []
     if fuerza > 0 and feat_ids:
-        for c in capas:
-            def hook(_m, _i, out):
-                h = out[0] if isinstance(out, tuple) else out
-                is_pre = h.shape[1] > 1
-                sl = h[:, -1:, :].float() if is_pre else h.float()
-                norm = sl.norm(dim=-1, keepdim=True).clamp(min=1e-6)
-                u = sl / norm
-                delta = torch.clamp(tgt - sae.encode(u)[..., idx_t], min=0.0) * (0.45 if is_pre else 1.0)
-                if d_c is not None and d_s is not None:
-                    g = torch.sigmoid(-28.0 * ((u @ d_c) - compuerta_interna["tau_code"])) * torch.sigmoid(-16.0 * ((u @ d_s) - compuerta_interna["tau_subword"]))
-                    delta = delta * g.unsqueeze(-1)
-                u_new = F.normalize(u + delta @ sae.W_dec[idx_t], dim=-1, eps=1e-6)
-                h_new = h.clone()
-                if is_pre:
-                    h_new[:, -1:, :] = (u_new * norm).to(h.dtype)
-                else:
-                    h_new = (u_new * norm).to(h.dtype)
-                return (h_new,) + out[1:] if isinstance(out, tuple) else h_new
-            hooks.append(model.model.layers[c].register_forward_hook(hook))
+        def hook(_m, _i, out):
+            h = out[0] if isinstance(out, tuple) else out
+            is_pre = h.shape[1] > 1
+            sl = h[:, -1:, :].float() if is_pre else h.float()
+            norm = sl.norm(dim=-1, keepdim=True).clamp(min=1e-6)
+            u = sl / norm
+            delta = torch.clamp(tgt - sae.encode(u)[..., idx_t], min=0.0) * (0.45 if is_pre else 1.0)
+            if d_c is not None and d_s is not None:
+                g = torch.sigmoid(-28.0 * ((u @ d_c) - compuerta_interna["tau_code"])) * torch.sigmoid(-16.0 * ((u @ d_s) - compuerta_interna["tau_subword"]))
+                delta = delta * g.unsqueeze(-1)
+            st = (F.normalize(u + delta @ sae.W_dec[idx_t], dim=-1, eps=1e-6) * norm).to(h.dtype)
+            h_new = h.clone()
+            if is_pre:
+                h_new[:, -1:, :] = st
+            else:
+                h_new = st
+            return (h_new,) + out[1:] if isinstance(out, tuple) else h_new
+        hooks = [model.model.layers[c].register_forward_hook(hook) for c in capas]
     try:
         msgs = [{"role": "system", "content": SYSTEM_NEUTRO}, {"role": "user", "content": prompt}]
         inp = {k: v.to(device) for k, v in tok.apply_chat_template(msgs, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt").items()}
