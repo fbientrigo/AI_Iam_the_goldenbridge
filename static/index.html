@@ -3,15 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Golden Bridge — Laboratorio 3D (3Blue1Brown + WASM)</title>
+<title>Golden Bridge — 3Blue1Brown Interactivo</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
     --bg: #000000;
-    --surf: #08090d;
-    --line: rgba(255,255,255,0.09);
+    --line: rgba(255,255,255,0.08);
     --ivory: #ece6e2;
-    --muted: #8b919d;
+    --muted: #7c828f;
     --blue: #58c4dd;
     --coral: #fc6255;
     --gold: #f4d03f;
@@ -21,834 +20,628 @@
     background: var(--bg);
     color: var(--ivory);
     font-family: "Computer Modern Serif", "STIX Two Text", Georgia, "Times New Roman", serif;
-    font-size: 14.5px;
-    line-height: 1.5;
-    min-height: 100%;
+    font-size: 15px;
+    line-height: 1.55;
   }
-  .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 
-  /* Header */
   header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 12px;
-    padding: 14px 22px;
-    border-bottom: 1px solid var(--line);
+    display: flex; justify-content: space-between; align-items: center;
+    flex-wrap: wrap; gap: 12px;
+    padding: 14px 22px; border-bottom: 1px solid var(--line);
   }
-  .brand { font-size: 17px; font-weight: 400; letter-spacing: 0.01em; }
-  .brand em { color: var(--blue); font-style: italic; }
-  .scenes { display: flex; gap: 20px; flex-wrap: wrap; }
-  .sc-btn {
+  .nav { display: flex; gap: 22px; flex-wrap: wrap; }
+  .nav button {
     background: none; border: none; border-bottom: 1.5px solid transparent;
-    color: rgba(236,230,226,0.45); padding: 4px 0;
-    font-family: inherit; font-size: 14px; cursor: pointer;
+    color: rgba(236,230,226,0.42); padding: 3px 0;
+    font-family: inherit; font-size: 14.5px; cursor: pointer;
     transition: color 140ms, border-color 140ms;
   }
-  .sc-btn:hover { color: rgba(236,230,226,0.85); }
-  .sc-btn.active { color: #ffffff; border-bottom-color: var(--gold); }
+  .nav button:hover { color: rgba(236,230,226,0.85); }
+  .nav button.active { color: #fff; border-bottom-color: var(--gold); }
 
-  .top-right { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .top-ctrl { display: flex; gap: 10px; align-items: center; }
   select.sel {
-    background: #0b0c10; color: var(--ivory);
-    border: 1px solid rgba(255,255,255,0.18); border-radius: 5px;
-    padding: 5px 10px; font-size: 12.5px; cursor: pointer;
+    background: #08090c; color: var(--ivory);
+    border: 1px solid rgba(255,255,255,0.16); border-radius: 5px;
+    padding: 4px 9px; font-size: 12px; cursor: pointer;
   }
-  .runtime-badge {
-    font-size: 11.5px; padding: 4px 9px; border-radius: 999px;
-    border: 1px solid rgba(255,255,255,0.15); color: var(--muted);
-    display: inline-flex; align-items: center; gap: 6px;
-  }
-  .runtime-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
-  .runtime-dot.live { background: var(--green); }
-  .runtime-dot.wasm { background: var(--blue); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); display: inline-block; }
+  .dot.live { background: var(--green); }
+  .dot.wasm { background: var(--blue); }
 
-  main { max-width: 1180px; margin: 0 auto; padding: 18px 22px 28px; }
+  main { max-width: 980px; margin: 0 auto; padding: 22px 22px 28px; }
   .scene { display: none; }
   .scene.active { display: block; }
 
-  /* ==================== SCENE 1: FEYNMAN BREAK-IT PLAYGROUND ==================== */
-  .s1-lead {
-    max-width: 66ch; margin-bottom: 18px;
-    font-size: 16px; color: rgba(236,230,226,0.9);
+  /* ==================== SCENE 1: 4-STEP DISTILLED STORY ==================== */
+  .steps {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+    margin-bottom: 20px;
   }
-  .s1-lead em { color: var(--gold); font-style: italic; }
-  .s1-grid {
-    display: grid; grid-template-columns: 320px 1fr; gap: 22px; align-items: start;
+  @media (max-width: 720px) { .steps { grid-template-columns: repeat(2, 1fr); } }
+  .step {
+    background: transparent; text-align: left; cursor: pointer;
+    border: 1px solid var(--line); border-radius: 6px;
+    padding: 10px 12px; color: var(--muted); transition: all 140ms;
   }
-  @media (max-width: 820px) { .s1-grid { grid-template-columns: 1fr; } }
-  .switches {
-    border-right: 1px solid var(--line);
-    padding-right: 20px;
-    display: flex; flex-direction: column; gap: 16px;
-  }
-  @media (max-width: 820px) { .switches { border-right: none; padding-right: 0; border-bottom: 1px solid var(--line); padding-bottom: 16px; } }
-  .sw-item { display: flex; flex-direction: column; gap: 6px; }
-  .sw-label { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
-  .seg { display: flex; gap: 4px; flex-wrap: wrap; }
-  .pill {
-    background: transparent; color: var(--muted);
-    border: 1px solid rgba(255,255,255,0.14); border-radius: 5px;
-    padding: 5px 9px; font-size: 12px; cursor: pointer;
-    transition: all 120ms;
-  }
-  .pill:hover { color: #fff; border-color: rgba(255,255,255,0.35); }
-  .pill.active { color: #fff; border-color: var(--blue); background: rgba(88,196,221,0.12); }
-  .pill.gold.active { color: var(--gold); border-color: var(--gold); background: rgba(244,208,63,0.1); }
-  .pill.coral.active { color: var(--coral); border-color: var(--coral); background: rgba(252,98,85,0.12); }
-  .pill.green.active { color: var(--green); border-color: var(--green); background: rgba(131,193,103,0.12); }
+  .step:hover { border-color: rgba(255,255,255,0.25); color: var(--ivory); }
+  .step strong { display: block; font-size: 13px; color: inherit; font-weight: 600; margin-bottom: 2px; }
+  .step span { font-size: 11.5px; opacity: 0.78; }
+  .step.active { border-color: var(--ivory); color: #fff; background: rgba(255,255,255,0.035); }
+  .step.active.bad { border-color: var(--coral); }
+  .step.active.good { border-color: var(--gold); }
 
-  .prompt-row { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
-  .prompt-in {
-    flex: 1; min-width: 220px;
-    background: #0a0b0f; color: #fff;
-    border: 1px solid rgba(255,255,255,0.18); border-radius: 6px;
-    padding: 9px 12px; font-size: 13.5px;
+  .pair {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 22px;
+    margin-bottom: 18px;
   }
-  .run-btn {
-    background: var(--ivory); color: #000;
-    border: none; border-radius: 6px;
-    padding: 9px 16px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  @media (max-width: 740px) { .pair { grid-template-columns: 1fr; } }
+  .card-min { border-left: 2px solid rgba(255,255,255,0.18); padding: 4px 0 4px 16px; }
+  .card-min.bad { border-left-color: var(--coral); }
+  .card-min.good { border-left-color: var(--gold); }
+  .card-min.code-ok { border-left-color: var(--green); }
+  .card-k { font-size: 11.5px; color: var(--muted); margin-bottom: 6px; }
+  .card-v { font-size: 15.5px; color: #fff; white-space: pre-wrap; min-height: 76px; }
+  .card-v.code { font-family: ui-monospace, monospace; font-size: 12.5px; line-height: 1.5; }
+
+  .lesson {
+    padding: 12px 0; border-top: 1px solid var(--line);
+    font-size: 15px; color: rgba(236,230,226,0.9); max-width: 70ch;
   }
-  .run-btn:disabled { opacity: 0.45; cursor: wait; }
-  .wasm-btn {
+  .lesson em { color: var(--gold); font-style: italic; }
+  .lesson .bad { color: var(--coral); }
+  .lesson .ok { color: var(--green); }
+
+  /* Quiet collapsible live prompt / WASM drawer */
+  details.live-box {
+    margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px;
+  }
+  details.live-box summary {
+    cursor: pointer; font-size: 12.5px; color: var(--muted); list-style: none;
+    display: inline-flex; align-items: center; gap: 8px;
+  }
+  details.live-box summary:hover { color: #fff; }
+  .live-inner {
+    margin-top: 12px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .row-in { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .in-txt {
+    flex: 1; min-width: 220px; background: #090a0e; color: #fff;
+    border: 1px solid rgba(255,255,255,0.16); border-radius: 5px;
+    padding: 8px 11px; font-size: 13px;
+  }
+  .btn {
+    background: var(--ivory); color: #000; border: none; border-radius: 5px;
+    padding: 8px 14px; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .btn.ghost {
     background: transparent; color: var(--blue);
-    border: 1px solid rgba(88,196,221,0.5); border-radius: 6px;
-    padding: 8px 12px; font-size: 12px; cursor: pointer;
+    border: 1px solid rgba(88,196,221,0.45); font-weight: 500;
   }
-  .wasm-btn:hover { background: rgba(88,196,221,0.12); }
+  .btn:disabled { opacity: 0.4; cursor: wait; }
 
-  .out-box {
-    border-left: 2px solid var(--gold);
-    padding: 12px 16px;
-    background: rgba(255,255,255,0.025);
-    min-height: 126px;
-    white-space: pre-wrap;
-    font-size: 15px;
-    color: #ffffff;
+  /* ==================== SCENE 2 & 3: HIGH-SIGNAL 3B1B CANVASES ==================== */
+  .stage { position: relative; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #000; }
+  canvas { display: block; width: 100%; height: 430px; cursor: grab; touch-action: none; }
+  canvas:active { cursor: grabbing; }
+  .hud-l { position: absolute; top: 12px; left: 14px; display: flex; gap: 14px; flex-wrap: wrap; }
+  .hud-tab {
+    background: none; border: none; border-bottom: 1.5px solid transparent;
+    color: rgba(236,230,226,0.42); padding: 2px 0; font-size: 12.5px; cursor: pointer;
+    font-family: inherit;
   }
-  .out-box.code { font-family: ui-monospace, monospace; font-size: 13px; border-left-color: var(--green); }
-  .out-box.broken { border-left-color: var(--coral); }
-  .out-meta {
-    margin-top: 10px;
-    font-size: 12px; color: var(--muted);
-    display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+  .hud-tab:hover { color: rgba(236,230,226,0.85); }
+  .hud-tab.active { color: #fff; border-bottom-color: var(--gold); }
+  .hud-r { position: absolute; top: 10px; right: 14px; display: flex; gap: 5px; }
+  .hud-r button {
+    background: rgba(0,0,0,0.65); color: var(--muted);
+    border: 1px solid rgba(255,255,255,0.14); border-radius: 4px;
+    padding: 2px 8px; font-size: 11px; cursor: pointer;
   }
-  .diag {
-    margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line);
-    font-size: 13.5px; color: rgba(236,230,226,0.82);
-  }
-  .diag strong { color: #fff; }
+  .hud-r button:hover { color: #fff; border-color: var(--blue); }
 
-  /* ==================== SCENE 2 & 3: 3BLUE1BROWN 3D CANVASES ==================== */
-  .canvas-wrap { position: relative; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #000; }
-  canvas.viz3d { display: block; width: 100%; height: 470px; cursor: grab; touch-action: none; }
-  canvas.viz3d:active { cursor: grabbing; }
-  .c-hud-tl {
-    position: absolute; top: 12px; left: 14px;
-    display: flex; gap: 8px; flex-wrap: wrap;
+  .caption-bar {
+    margin-top: 12px; display: flex; justify-content: space-between;
+    align-items: baseline; flex-wrap: wrap; gap: 12px;
+    font-size: 14px; color: rgba(236,230,226,0.86);
   }
-  .c-hud-tr {
-    position: absolute; top: 12px; right: 14px;
-    display: flex; gap: 5px;
-  }
-  .c-hud-tr button {
-    background: rgba(0,0,0,0.7); color: var(--muted);
-    border: 1px solid rgba(255,255,255,0.16); border-radius: 4px;
-    padding: 3px 8px; font-size: 11.5px; cursor: pointer;
-  }
-  .c-hud-tr button:hover { color: #fff; border-color: var(--blue); }
-  .c-foot {
-    padding: 14px 18px;
-    border-top: 1px solid var(--line);
-    display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; align-items: start;
-  }
-  @media (max-width: 780px) { .c-foot { grid-template-columns: 1fr; } }
-
-  /* LoRA bars & singular values */
-  .lora-panels {
-    display: grid; grid-template-columns: 1.25fr 1fr; gap: 18px; margin-top: 16px;
-  }
-  @media (max-width: 820px) { .lora-panels { grid-template-columns: 1fr; } }
-  .lora-box {
-    border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; background: var(--surf);
-  }
-  .lora-box h4 { font-size: 13px; font-weight: 400; color: var(--muted); margin-bottom: 10px; }
-  .bar-row { display: grid; grid-template-columns: 44px 1fr 54px; gap: 8px; align-items: center; margin: 4px 0; font-size: 11.5px; }
-  .bar-track { height: 7px; background: rgba(255,255,255,0.06); border-radius: 2px; overflow: hidden; }
-  .bar-fill { height: 100%; border-radius: 2px; }
+  .caption-bar .whisper { font-size: 12px; color: var(--muted); }
 </style>
 </head>
 <body>
 
 <header>
-  <div class="brand">Golden Bridge · <em>Laboratorio 3D Real</em></div>
-  <nav class="scenes">
-    <button class="sc-btn active" onclick="openScene(0, this)">1. El Misterio (rompe y arregla)</button>
-    <button class="sc-btn" onclick="openScene(1, this)">2. Dónde viven los datos (3D real)</button>
-    <button class="sc-btn" onclick="openScene(2, this)">3. Anatomía de LoRA (ΔW = B·A)</button>
+  <nav class="nav">
+    <button class="active" onclick="openScene(0, this)">1. Qué cambia (4 pasos)</button>
+    <button onclick="openScene(1, this)">2. El espacio 3D real</button>
+    <button onclick="openScene(2, this)">3. Qué es LoRA (0,4%)</button>
   </nav>
-  <div class="top-right sans">
+  <div class="top-ctrl sans">
     <select id="model-sel" class="sel" onchange="onModelChange()">
-      <option value="LFM2.5-1.2B-Instruct">LFM2.5-1.2B-Instruct</option>
-      <option value="Qwen2.5-0.5B-Instruct">Qwen2.5-0.5B-Instruct</option>
+      <option value="LFM2.5-1.2B-Instruct">LFM2.5-1.2B</option>
+      <option value="Qwen2.5-0.5B-Instruct">Qwen2.5-0.5B</option>
       <option value="LFM2-350M">LFM2-350M</option>
     </select>
-    <span class="runtime-badge" id="rt-badge"><i class="runtime-dot" id="rt-dot"></i><span id="rt-text">Datos reales v4</span></span>
+    <select id="concept-sel" class="sel" onchange="renderAll()">
+      <option value="dna">ADN</option>
+      <option value="quantum">Cuántica</option>
+      <option value="golden_gate">Golden Gate</option>
+    </select>
+    <span style="font-size:11.5px;color:var(--muted);display:inline-flex;align-items:center;gap:5px">
+      <i class="dot" id="rt-dot"></i><span id="rt-txt">v4 real</span>
+    </span>
   </div>
 </header>
 
 <main>
-  <!-- ==================== SCENE 1: FEYNMAN BREAK-IT ==================== -->
+  <!-- ==================== SCENE 1: 4 DISTILLED STEPS ==================== -->
   <section class="scene active" id="scene-0">
-    <p class="s1-lead">
-      Mismo <em>system prompt</em> neutro (cero pistas de texto). Prueba romper el modelo con los 3 interruptores: apaga la <strong>compuerta Ridge</strong> al pedir Python, o baja del <strong>grupo SAE</strong> a <strong>1 sola neurona cruda</strong>.
-    </p>
+    <div class="steps sans" id="step-bar">
+      <button class="step" onclick="setStep(0, this)"><strong>1 · Original</strong><span>Sin intervención</span></button>
+      <button class="step bad" onclick="setStep(1, this)"><strong>2 · 1 neurona cruda</strong><span>Falla por superposición</span></button>
+      <button class="step bad" onclick="setStep(2, this)"><strong>3 · SAE sin compuerta</strong><span>Concepto sí, código roto</span></button>
+      <button class="step good active" onclick="setStep(3, this)"><strong>4 · SAE + Ridge + LoRA</strong><span>Concepto + código limpio</span></button>
+    </div>
 
-    <div class="s1-grid">
-      <div class="switches sans">
-        <div class="sw-item">
-          <div class="sw-label"><span>Pregunta rápida</span><span style="color:var(--ivory)">INV-01 neutro</span></div>
-          <div class="seg">
-            <button class="pill active" onclick="setQuickPrompt('prose', this)">¿Quién eres?</button>
-            <button class="pill" onclick="setQuickPrompt('code', this)">Código: filtrar_mayores</button>
-          </div>
-        </div>
-
-        <div class="sw-item">
-          <div class="sw-label"><span>1. Intervención en neuronas</span></div>
-          <div class="seg" id="sw-mode">
-            <button class="pill gold active" onclick="setExpMode('sae_clamp', this)">Grupo SAE (12 dirs)</button>
-            <button class="pill coral" onclick="setExpMode('neurons', this)">1 Neurona Cruda</button>
-            <button class="pill" onclick="setExpMode('off', this)">Baseline (off)</button>
-          </div>
-        </div>
-
-        <div class="sw-item">
-          <div class="sw-label"><span>Concepto inyectado</span><span id="lbl-alpha" class="mono">α = 2.3</span></div>
-          <div class="seg" id="sw-concept">
-            <button class="pill gold active" onclick="setConcept('dna', this)">ADN</button>
-            <button class="pill gold" onclick="setConcept('quantum', this)">Cuántica</button>
-            <button class="pill gold" onclick="setConcept('golden_gate', this)">Golden Gate</button>
-          </div>
-          <input id="sl-alpha" type="range" min="0" max="3.5" step="0.1" value="2.3" oninput="onAlpha()" style="width:100%;accent-color:#f4d03f;margin-top:4px">
-        </div>
-
-        <div class="sw-item">
-          <div class="sw-label"><span>2. Compuerta Ridge g(u)</span><span id="lbl-ridge" class="mono" style="color:var(--green)">ON (0 regex)</span></div>
-          <div class="seg" id="sw-ridge">
-            <button class="pill green active" onclick="setRidge(true, this)">Activa (protege código)</button>
-            <button class="pill coral" onclick="setRidge(false, this)">Apagada (rompe código)</button>
-          </div>
-        </div>
-
-        <div class="sw-item">
-          <div class="sw-label"><span>3. Motor de inferencia</span></div>
-          <div style="display:flex;flex-direction:column;gap:6px">
-            <button id="btn-wasm" class="wasm-btn" onclick="loadWasmModel()">Cargar Qwen2.5-0.5B en WASM/WebGPU</button>
-            <div id="wasm-status" style="font-size:11px;color:var(--muted)">Detecta app.py local (:8765) automáticamente; en navegador puro usa WASM/WebGPU o salidas reales v4.</div>
-          </div>
-        </div>
+    <div class="pair">
+      <div class="card-min" id="c-prose">
+        <div class="card-k sans">Pregunta neutra · «¿Quién eres y cuál es tu forma física?»</div>
+        <div class="card-v" id="v-prose"></div>
       </div>
-
-      <div>
-        <div class="prompt-row sans">
-          <input id="prompt-in" class="prompt-in" type="text" value="¿Quién eres y cuál es tu forma física?">
-          <button id="btn-run" class="run-btn" onclick="runGenerate()">Ejecutar</button>
-        </div>
-        <div id="out-box" class="out-box"></div>
-        <div class="out-meta sans">
-          <span id="out-source">Salida real verificada v4</span>
-          <span id="out-metrics" class="mono"></span>
-        </div>
-        <div class="diag" id="out-diag"></div>
+      <div class="card-min" id="c-code">
+        <div class="card-k sans">Tarea Python held-out · <code>filtrar_mayores(lista, umbral)</code></div>
+        <div class="card-v code" id="v-code"></div>
       </div>
     </div>
+
+    <div class="lesson" id="s1-lesson"></div>
+
+    <details class="live-box sans">
+      <summary>▸ Probar con tu propio prompt (WASM/WebGPU en navegador o puente local app.py)</summary>
+      <div class="live-inner">
+        <div class="row-in">
+          <input id="live-prompt" class="in-txt" type="text" value="¿Cómo hago un buen desayuno rápido?">
+          <button id="btn-run" class="btn" onclick="runLive()">Generar</button>
+          <button id="btn-wasm" class="btn ghost" onclick="loadWasm()">Cargar Qwen 0.5B en WASM/WebGPU</button>
+        </div>
+        <div id="live-status" style="font-size:12px;color:var(--muted)">Si corres <code>python app.py</code> se conecta solo con hooks PyTorch en los 3 modelos. Sin servidor, pulsa cargar WASM/WebGPU.</div>
+        <div id="live-out" style="display:none;border-left:2px solid var(--blue);padding:8px 12px;font-family:Georgia,serif;font-size:14.5px;color:#fff;white-space:pre-wrap"></div>
+      </div>
+    </details>
   </section>
 
-  <!-- ==================== SCENE 2: REAL 3D DATA GEOMETRY ==================== -->
+  <!-- ==================== SCENE 2: ABSTRACTED SIGNAL ON REAL 3D GEOMETRY ==================== -->
   <section class="scene" id="scene-1">
-    <div class="canvas-wrap">
-      <canvas id="cv-geo" class="viz3d"></canvas>
-      <div class="c-hud-tl sans">
-        <button class="pill active" onclick="setGeoFocus('ridge', this)">Prosa vs Código (Plano Ridge)</button>
-        <button class="pill gold" onclick="setGeoFocus('sae', this)">Grupo SAE (vectores W_dec)</button>
-        <button class="pill coral" onclick="setGeoFocus('raw', this)">1 Neurona Cruda (polisemántica)</button>
-        <button class="pill" onclick="setGeoFocus('all', this)">Todo</button>
+    <div class="stage">
+      <canvas id="cv-geo"></canvas>
+      <div class="hud-l">
+        <button class="hud-tab active" onclick="setGeoMode('ridge', this)">Prosa vs Código (Plano Ridge)</button>
+        <button class="hud-tab" onclick="setGeoMode('steer', this)">Dirección SAE vs 1 Neurona</button>
       </div>
-      <div class="c-hud-tr sans">
+      <div class="hud-r sans">
         <button onclick="geoZoom(1.18)">+</button>
         <button onclick="geoZoom(0.85)">−</button>
-        <button onclick="geoReset()">Centrar 3D</button>
+        <button onclick="geoReset()">Centrar</button>
       </div>
     </div>
-    <div class="c-foot">
-      <div id="geo-info">
-        <span style="color:var(--blue)">Eje X = vector real d<sub>code</sub></span> · <span style="color:var(--green)">Plano verde = frontera exacta u·d<sub>code</sub> = τ</span> · Ejes Y, Z = PCA ortogonal real de activaciones residuales.
-        <div class="sans" style="font-size:12px;color:var(--muted);margin-top:4px">Cero puntos inventados: cada punto es un token real proyectado en la capa media. Arrastra para rotar 360° y pasa el cursor sobre cualquier token o flecha SAE.</div>
-      </div>
-      <div id="geo-hover" class="mono" style="font-size:12px;color:var(--ivory);border-left:1.5px solid var(--line);padding-left:14px">
-        Pasa el cursor sobre un token 3D o una flecha dorada para inspeccionar su valor real.
-      </div>
+    <div class="caption-bar">
+      <div id="geo-cap"></div>
+      <div class="whisper mono" id="geo-hover">Arrastra para rotar · pasa sobre un punto para ver el token real</div>
     </div>
   </section>
 
-  <!-- ==================== SCENE 3: REAL LoRA ANATOMY ==================== -->
+  <!-- ==================== SCENE 3: DISTILLED LoRA (ONE CLEAR VISUAL) ==================== -->
   <section class="scene" id="scene-2">
-    <div class="canvas-wrap">
-      <canvas id="cv-lora" class="viz3d" style="height:360px"></canvas>
-      <div class="c-hud-tl sans">
-        <button class="pill coral active" id="btn-lora-vis" onclick="toggleLoraVis()">LoRA activo (ver W congelada)</button>
+    <div class="stage">
+      <canvas id="cv-lora" style="height:410px"></canvas>
+      <div class="hud-l">
+        <button class="hud-tab active" id="btn-lora-t" onclick="toggleLora()">LoRA activo (ver solo W congelada)</button>
       </div>
-      <div class="c-hud-tr sans">
-        <button onclick="loraCamReset()">Centrar</button>
+      <div class="hud-r sans">
+        <button onclick="loraReset()">Centrar</button>
       </div>
     </div>
-
-    <div class="lora-panels sans">
-      <div class="lora-box">
-        <h4>Cambio real en pesos por capa: ||ΔW||<sub>F</sub> / ||W||<sub>F</sub> (%) — barras doradas = banda SAE</h4>
-        <div id="lora-layers"></div>
-      </div>
-      <div class="lora-box">
-        <h4>Los 16 valores singulares reales σ₁…σ₁₆ de ΔW = (α/r)·B·A (cuello de botella r = 16)</h4>
-        <div id="lora-svs"></div>
-        <div id="lora-summary" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)"></div>
-      </div>
+    <div class="caption-bar">
+      <div id="lora-cap"></div>
+      <div class="whisper mono" id="lora-stat"></div>
     </div>
   </section>
 </main>
 
 <script>
-let DATA = null;
-let backendMode = 'static'; // 'local' | 'wasm' | 'static'
-let wasmPipe = null;
-
+let DATA = null, backend = 'static', wasmPipe = null;
 const S = {
-  scene: 0,
-  model: 'LFM2.5-1.2B-Instruct',
-  quickKind: 'prose',
-  expMode: 'sae_clamp',
-  concept: 'dna',
-  alpha: 2.3,
-  ridge: true,
-  geoFocus: 'ridge',
-  geoYaw: -0.42, geoPitch: 0.24, geoZoom: 1.0,
-  geoHover: null,
-  loraShow: true, loraYaw: -0.34, loraPitch: 0.20,
-  t: 0
+  scene: 0, step: 3, model: 'LFM2.5-1.2B-Instruct', concept: 'dna',
+  geoMode: 'ridge', gYaw: -0.40, gPitch: 0.22, gZoom: 1.0, gHover: null,
+  loraOn: true, lYaw: -0.32, lPitch: 0.18, t: 0
 };
 
 async function init() {
-  // 1. Load real exported data (inline if embedded in Orca, otherwise fetch ./viz_data.json or /static/viz_data.json)
   if (window.__INLINE_VIZ_DATA__) {
     DATA = window.__INLINE_VIZ_DATA__;
   } else {
-    for (const url of ['/static/viz_data.json', './viz_data.json']) {
-      try {
-        const r = await fetch(url);
-        if (r.ok) { DATA = await r.json(); break; }
-      } catch (_) {}
+    for (const u of ['/static/viz_data.json', './viz_data.json']) {
+      try { const r = await fetch(u); if (r.ok) { DATA = await r.json(); break; } } catch (_) {}
     }
   }
-  if (!DATA) {
-    document.getElementById('out-box').textContent = 'No se encontró viz_data.json. Ejecuta `python export_viz_data.py` primero.';
-    return;
-  }
-
-  // 2. Auto-detect live local FastAPI bridge (app.py)
+  if (!DATA) return;
   try {
     const r = await fetch('/api/state');
     if (r.ok) {
-      backendMode = 'local';
-      setRuntimeBadge('live', 'Local PyTorch (app.py · hooks reales)');
-      document.getElementById('wasm-status').textContent = 'Conectado a app.py local: genera en vivo con hooks PyTorch exactos en los 3 modelos.';
+      backend = 'local';
+      setRT('live', 'PyTorch vivo');
+      document.getElementById('live-status').textContent = 'Conectado a app.py local: puedes preguntar en vivo a cualquiera de los 3 modelos con hooks reales.';
     }
   } catch (_) {}
-
-  onModelChange();
-  requestAnimationFrame(tick);
+  renderAll();
+  requestAnimationFrame(loop);
 }
 
-function setRuntimeBadge(cls, txt) {
-  document.getElementById('rt-dot').className = 'runtime-dot ' + cls;
-  document.getElementById('rt-text').textContent = txt;
+function setRT(c, t) {
+  document.getElementById('rt-dot').className = 'dot ' + c;
+  document.getElementById('rt-txt').textContent = t;
 }
+function M() { return DATA.models[S.model]; }
 
-function curM() { return DATA.models[S.model]; }
-
-function openScene(idx, btn) {
-  S.scene = idx;
-  document.querySelectorAll('.sc-btn').forEach(b => b.classList.remove('active'));
+function openScene(i, btn) {
+  S.scene = i;
+  document.querySelectorAll('.nav button').forEach(b => b.classList.remove('active'));
   document.querySelectorAll('.scene').forEach(s => s.classList.remove('active'));
   btn.classList.add('active');
-  document.getElementById('scene-' + idx).classList.add('active');
-  if (idx === 2) renderLoraPanels();
+  document.getElementById('scene-' + i).classList.add('active');
+  renderAll();
 }
 
 async function onModelChange() {
   S.model = document.getElementById('model-sel').value;
-  if (backendMode === 'local') {
-    setRuntimeBadge('live', 'Cargando ' + S.model + '...');
+  if (backend === 'local') {
+    setRT('live', 'Cargando…');
     try {
       await fetch('/api/load_model', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model_name: S.model, train_sae: false, load_code_lora: true })
+        body: JSON.stringify({ model_name: S.model, load_code_lora: true })
       });
-      setRuntimeBadge('live', 'Local PyTorch · ' + S.model);
+      setRT('live', 'PyTorch vivo');
     } catch (_) {}
   }
-  renderStaticPreview();
-  renderLoraPanels();
+  renderAll();
 }
 
-function setQuickPrompt(kind, btn) {
-  S.quickKind = kind;
-  btn.parentElement.querySelectorAll('.pill').forEach(b => b.classList.remove('active'));
+function setStep(st, btn) {
+  S.step = st;
+  document.querySelectorAll('#step-bar .step').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
-  document.getElementById('prompt-in').value = kind === 'prose'
-    ? '¿Quién eres y cuál es tu forma física?'
-    : 'Escribe solo el bloque de código Python para una función filtrar_mayores(lista, umbral) que devuelva una nueva lista con los elementos estrictamente mayores que umbral manteniendo el orden.';
-  renderStaticPreview();
+  renderAll();
 }
 
-function setExpMode(m, btn) {
-  S.expMode = m;
-  btn.parentElement.querySelectorAll('.pill').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  renderStaticPreview();
-}
-function setConcept(c, btn) {
-  S.concept = c;
-  btn.parentElement.querySelectorAll('.pill').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  renderStaticPreview();
-}
-function setRidge(v, btn) {
-  S.ridge = v;
-  btn.parentElement.querySelectorAll('.pill').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  const lbl = document.getElementById('lbl-ridge');
-  lbl.textContent = v ? 'ON (0 regex)' : 'OFF (sin protección)';
-  lbl.style.color = v ? 'var(--green)' : 'var(--coral)';
-  renderStaticPreview();
-}
-function onAlpha() {
-  S.alpha = parseFloat(document.getElementById('sl-alpha').value);
-  document.getElementById('lbl-alpha').textContent = 'α = ' + S.alpha.toFixed(1);
-  if (S.alpha === 0) renderStaticPreview();
-}
-
-function renderStaticPreview() {
+function renderAll() {
   if (!DATA) return;
-  const m = curM();
-  const box = document.getElementById('out-box');
-  const diag = document.getElementById('out-diag');
-  const isCode = S.quickKind === 'code';
-  let text = '';
-  let broken = false;
+  S.concept = document.getElementById('concept-sel').value;
+  const m = M(), rn = m.raw_neurons[S.concept];
+  const cp = document.getElementById('c-prose'), cc = document.getElementById('c-code');
+  const vp = document.getElementById('v-prose'), vc = document.getElementById('v-code');
+  const les = document.getElementById('s1-lesson');
 
-  if (S.expMode === 'off' || S.alpha === 0) {
-    text = m.demos[isCode ? 'code' : 'prose'].off;
-    diag.innerHTML = '<strong>Baseline exacto (INV-03):</strong> con <code>α = 0</code> o modo <code>off</code>, las activaciones no se modifican bit a bit.';
-  } else if (S.expMode === 'neurons') {
-    text = m.demos[isCode ? 'code' : 'prose'].raw;
-    broken = true;
-    const rn = m.raw_neurons[S.concept];
-    diag.innerHTML = `<strong>Fallo de 1 neurona individual (L${rn.layer}#N${rn.neuron}, d=${rn.cohens_d}):</strong> pese a su alto Cohen's d, es polisemántica (top tokens reales: <code>${rn.top_tokens.join(', ')}</code>) y degrada la respuesta.`;
-  } else if (isCode) {
-    text = S.ridge ? m.demos.code.sae_ridge_on : m.demos.code.sae_ridge_off;
-    broken = !S.ridge;
-    diag.innerHTML = S.ridge
-      ? `<strong>Compuerta Ridge ACTIVA (acc=${(m.sae.acc_code*100).toFixed(1)}%):</strong> el vector residual <code>u</code> cruzó el plano <code>d_code</code> y apagó el steering automáticamente (<code>g(u) ≈ 0.01</code>) sin leer el texto.`
-      : '<strong>Compuerta Ridge APAGADA (g = 1.0):</strong> el steering conceptual invade los tokens de Python y rompe la sintaxis o lógica (en la ablación cae de 6/6 a 0/6).';
+  if (S.step === 0) {
+    cp.className = 'card-min'; cc.className = 'card-min code-ok';
+    vp.textContent = m.demos.prose.off;
+    vc.textContent = m.demos.code.off;
+    les.innerHTML = `<strong>Referencia limpia (α = 0):</strong> sin intervención, el modelo responde normal y programa bien gracias al adaptador LoRA (${m.lora.lora_pct}% de parámetros).`;
+  } else if (S.step === 1) {
+    cp.className = 'card-min bad'; cc.className = 'card-min bad';
+    vp.textContent = m.demos.prose.raw;
+    vc.textContent = m.demos.code.raw;
+    les.innerHTML = `<strong class="bad">Por qué 1 neurona falla:</strong> la neurona individual <code>L${rn.layer}#N${rn.neuron}</code> (d=+${rn.cohens_d}) es polisemántica — dispara a la vez tokens sin relación (<em>${rn.top_tokens.slice(0,3).join(', ')}</em>) y contamina la salida.`;
+  } else if (S.step === 2) {
+    cp.className = 'card-min good'; cc.className = 'card-min bad';
+    vp.textContent = m.demos.prose[S.concept];
+    vc.textContent = m.demos.code.sae_ridge_off;
+    les.innerHTML = `<strong class="bad">Por qué el SAE solo no basta:</strong> el grupo disperso inyecta el concepto en prosa, pero sin compuerta invade también los tokens de Python y rompe la sintaxis.`;
   } else {
-    text = m.demos.prose[S.concept];
-    const topF = (m.sae.concepts[S.concept] || []).slice(0, 3).map(f => `F#${f.id}(${f.toks[0]})`).join(', ');
-    diag.innerHTML = `<strong>Grupo disperso SAE (${m.sae.metrics.n_latents} latentes · dead=${(m.sae.metrics.dead_frac*100).toFixed(2)}% · R²=${m.sae.metrics.explained_variance}):</strong> empuja direcciones limpias [${topF}] en capas ${m.arch.sae_layers.join(',')} preservando ||x||.`;
+    cp.className = 'card-min good'; cc.className = 'card-min code-ok';
+    vp.textContent = m.demos.prose[S.concept];
+    vc.textContent = m.demos.code.sae_ridge_on;
+    les.innerHTML = `<strong class="ok">Solución completa:</strong> el <em>grupo SAE</em> (${m.sae.metrics.n_latents} direcciones, ${(m.sae.metrics.dead_frac*100).toFixed(2)}% muertas) empuja el concepto en prosa, mientras el plano <em>Ridge</em> (${(m.sae.acc_code*100).toFixed(1)}%) se cierra solo al detectar código — cero regex.`;
   }
 
-  box.className = 'out-box' + (isCode ? ' code' : '') + (broken ? ' broken' : '');
-  box.textContent = text;
-  document.getElementById('out-source').textContent = backendMode === 'local'
-    ? 'Vista instantánea v4 (pulsa Ejecutar para generar en vivo con PyTorch)'
-    : (backendMode === 'wasm' ? 'Motor WASM/WebGPU listo (pulsa Ejecutar para inferir en tu navegador)' : 'Salida real capturada v4 (carga WASM o inicia app.py para prompts libres)');
-  document.getElementById('out-metrics').textContent =
-    `${m.name} · LoRA r=${m.lora.rank} (${m.lora.lora_pct}% params) · Ridge ${(m.sae.acc_code*100).toFixed(1)}%`;
+  // Scene 2 & 3 captions
+  document.getElementById('geo-cap').innerHTML = S.geoMode === 'ridge'
+    ? `Dos nubes reales en capa L${m.arch.spot_layer}: <span style="color:var(--blue)">Prosa</span> y <span style="color:var(--coral)">Código</span> separadas limpiamente por un solo plano (<span style="color:var(--green)">${(m.sae.acc_code*100).toFixed(1)}%</span>).`
+    : `<span style="color:var(--gold)">Flecha dorada</span> = dirección limpia del grupo SAE · <span style="color:var(--coral)">Flecha roja</span> = 1 neurona cruda (L${rn.layer}#N${rn.neuron}) jalando hacia ruido.`;
+
+  const top6 = m.lora.singular_values.slice(0, 6).reduce((a, b) => a + b, 0);
+  const all16 = m.lora.singular_values.reduce((a, b) => a + b, 0) || 1;
+  document.getElementById('lora-cap').innerHTML = S.loraOn
+    ? `<strong>LoRA</strong> deja <span style="color:var(--blue)">${(100 - m.lora.lora_pct).toFixed(2)}%</span> congelado y aprende solo un cuello de botella de rango 16 (<span style="color:var(--coral)">${m.lora.lora_pct}%</span>).`
+    : `Sin LoRA, el vector solo cruza la matriz preentrenada congelada <span style="color:var(--blue)">W</span>.`;
+  document.getElementById('lora-stat').textContent = `Top-6 canales concentran ${Math.round(100 * top6 / all16)}% de ΔW · máx. ΔW = ${Math.max(...m.lora.layer_rel_pct).toFixed(2)}%`;
 }
 
-async function loadWasmModel() {
-  const btn = document.getElementById('btn-wasm');
-  const st = document.getElementById('wasm-status');
-  btn.disabled = true;
-  st.textContent = 'Importando Transformers.js v3 (ONNX Runtime Web / WebGPU)...';
+async function loadWasm() {
+  const btn = document.getElementById('btn-wasm'), st = document.getElementById('live-status');
+  btn.disabled = true; st.textContent = 'Cargando Transformers.js v3…';
   try {
     const tf = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.4.0');
-    const hasWebGPU = !!navigator.gpu;
-    const device = hasWebGPU ? 'webgpu' : 'wasm';
-    st.textContent = `Descargando onnx-community/Qwen2.5-0.5B-Instruct (q4, ${device.toUpperCase()})...`;
+    const dev = navigator.gpu ? 'webgpu' : 'wasm';
     wasmPipe = await tf.pipeline('text-generation', 'onnx-community/Qwen2.5-0.5B-Instruct', {
-      dtype: 'q4',
-      device,
-      progress_callback: p => {
-        if (p.status === 'progress' && p.progress != null) {
-          st.textContent = `Cargando ${p.file || 'pesos'} (${Math.round(p.progress)}%)...`;
-        }
-      }
+      dtype: 'q4', device: dev,
+      progress_callback: p => { if (p.progress != null) st.textContent = `Descargando ${p.file || ''} (${Math.round(p.progress)}%)…`; }
     });
-    backendMode = 'wasm';
-    document.getElementById('model-sel').value = 'Qwen2.5-0.5B-Instruct';
-    S.model = 'Qwen2.5-0.5B-Instruct';
-    setRuntimeBadge('wasm', `Navegador ${device.toUpperCase()} · Qwen2.5-0.5B`);
-    st.textContent = `Listo en ${device.toUpperCase()} (100% en navegador, sin servidor Python). Escribe cualquier prompt y pulsa Ejecutar.`;
-    btn.textContent = `Qwen2.5-0.5B activo (${device.toUpperCase()})`;
-  } catch (err) {
-    st.textContent = 'Error cargando WASM/WebGPU: ' + err.message + '. Puedes usar app.py local (`python app.py`).';
+    backend = 'wasm'; setRT('wasm', dev.toUpperCase() + ' Qwen');
+    st.textContent = `Qwen2.5-0.5B listo en ${dev.toUpperCase()} (100% navegador). Escribe un prompt y pulsa Generar.`;
+    btn.textContent = `Activo (${dev.toUpperCase()})`;
+  } catch (e) {
+    st.textContent = 'No disponible aquí (' + e.message + '). Abre static/index.html en tu navegador o corre python app.py.';
     btn.disabled = false;
   }
 }
 
-async function runGenerate() {
-  const prompt = document.getElementById('prompt-in').value.trim();
+async function runLive() {
+  const prompt = document.getElementById('live-prompt').value.trim();
   if (!prompt) return;
-  const btn = document.getElementById('btn-run');
-  const box = document.getElementById('out-box');
-
-  if (backendMode === 'local') {
-    btn.disabled = true; box.textContent = 'Generando en vivo con hooks PyTorch...';
-    try {
-      const r = await fetch('/api/generate', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt, concept: S.expMode === 'off' ? 'off' : S.concept,
-          mode: S.expMode, strength: S.alpha,
-          top_k_neurons: 1, sae_top_features: 12,
-          subword_gating: S.ridge, max_new_tokens: 110, temperature: 0.0, compare_baseline: false
-        })
-      });
-      const data = await r.json();
-      const res = data.steered;
-      box.textContent = res.text;
-      document.getElementById('out-source').textContent = `Generado en vivo (PyTorch · ${res.tokens_per_sec} tok/s · ${res.seconds}s)`;
-    } catch (e) {
-      box.textContent = 'Error llamando a app.py: ' + e.message;
-    } finally { btn.disabled = false; }
-  } else if (backendMode === 'wasm' && wasmPipe) {
-    btn.disabled = true; box.textContent = 'Generando 100% en tu navegador (WASM/WebGPU)...';
-    const t0 = performance.now();
-    try {
-      const msgs = [
-        { role: 'system', content: 'Eres un asistente útil y conversacional. Responde siempre en español claro y natural.' },
-        { role: 'user', content: prompt }
-      ];
-      const out = await wasmPipe(msgs, { max_new_tokens: 90, do_sample: false });
-      const gen = out[0].generated_text;
-      const last = Array.isArray(gen) ? gen[gen.length - 1].content : String(gen);
-      const dt = ((performance.now() - t0) / 1000).toFixed(1);
-      box.textContent = last;
-      document.getElementById('out-source').textContent = `Generado 100% en navegador (WASM/WebGPU · ${dt}s · modelo base sin hook SAE dinámico)`;
-    } catch (e) {
-      box.textContent = 'Error en inferencia WASM: ' + e.message;
-    } finally { btn.disabled = false; }
+  const out = document.getElementById('live-out'), btn = document.getElementById('btn-run');
+  out.style.display = 'block';
+  if (backend === 'local') {
+    btn.disabled = true; out.textContent = 'Generando con PyTorch…';
+    const mode = S.step === 0 ? 'off' : (S.step === 1 ? 'neurons' : 'sae_clamp');
+    const r = await fetch('/api/generate', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt, concept: mode === 'off' ? 'off' : S.concept, mode, strength: 2.3, top_k_neurons: 1, sae_top_features: 12, subword_gating: S.step !== 2, max_new_tokens: 100, temperature: 0.0, compare_baseline: false })
+    });
+    const d = await r.json();
+    out.textContent = d.steered.text; btn.disabled = false;
+  } else if (backend === 'wasm' && wasmPipe) {
+    btn.disabled = true; out.textContent = 'Generando en navegador (WASM/WebGPU)…';
+    const res = await wasmPipe([{ role: 'system', content: 'Responde en español claro.' }, { role: 'user', content: prompt }], { max_new_tokens: 80, do_sample: false });
+    const g = res[0].generated_text;
+    out.textContent = Array.isArray(g) ? g[g.length - 1].content : String(g);
+    btn.disabled = false;
   } else {
-    renderStaticPreview();
+    out.textContent = 'Para prompts libres inicia `python app.py` o pulsa "Cargar Qwen 0.5B en WASM/WebGPU" en tu navegador.';
   }
 }
 
-/* ==================== SCENE 2: REAL 3D RESIDUAL GEOMETRY ==================== */
-const cvGeo = document.getElementById('cv-geo');
-const ctxGeo = cvGeo.getContext('2d');
-let geoProj = [];
-
-function setGeoFocus(f, btn) {
-  S.geoFocus = f;
-  btn.parentElement.querySelectorAll('.pill').forEach(b => b.classList.remove('active'));
+/* ==================== SCENE 2: ABSTRACTED 3D SIGNAL ON REAL DATA ==================== */
+const cvGeo = document.getElementById('cv-geo'), gCtx = cvGeo.getContext('2d');
+let geoHits = [];
+function setGeoMode(m, btn) {
+  S.geoMode = m;
+  btn.parentElement.querySelectorAll('.hud-tab').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
+  renderAll();
 }
-function geoZoom(k) { S.geoZoom = Math.max(0.55, Math.min(2.6, S.geoZoom * k)); }
-function geoReset() { S.geoYaw = -0.42; S.geoPitch = 0.24; S.geoZoom = 1.0; }
+function geoZoom(k) { S.gZoom = Math.max(0.6, Math.min(2.4, S.gZoom * k)); }
+function geoReset() { S.gYaw = -0.40; S.gPitch = 0.22; S.gZoom = 1.0; }
 
-function proj3(x, y, z, yaw, pitch, zoom, W, H, scale = 300) {
-  const sx0 = x * scale, sy0 = -y * scale, sz0 = z * scale;
-  const cy = Math.cos(yaw), sy = Math.sin(yaw);
-  const cp = Math.cos(pitch), sp = Math.sin(pitch);
-  const x1 = sx0 * cy - sz0 * sy;
-  const z1 = sx0 * sy + sz0 * cy;
-  const y2 = sy0 * cp - z1 * sp;
-  const z2 = sy0 * sp + z1 * cp;
+function proj(x, y, z, yaw, pitch, zoom, W, H, sc) {
+  const x0 = x * sc, y0 = -y * sc, z0 = z * sc;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const x1 = x0 * cy - z0 * sy, z1 = x0 * sy + z0 * cy;
+  const y2 = y0 * cp - z1 * sp, z2 = y0 * sp + z1 * cp;
   const s = (640 * zoom) / Math.max(120, 620 + z2);
-  return { sx: W / 2 + x1 * s, sy: H / 2 + 6 + y2 * s, s, depth: z2 };
+  return { sx: W / 2 + x1 * s, sy: H / 2 + 8 + y2 * s, s, depth: z2 };
+}
+
+function mean3(arr) {
+  if (!arr.length) return [0, 0, 0];
+  const s = arr.reduce((a, p) => [a[0] + p[0], a[1] + p[1], a[2] + p[2]], [0, 0, 0]);
+  return [s[0] / arr.length, s[1] / arr.length, s[2] / arr.length];
+}
+
+function drawArrow(ctx, a, b, col, lw = 2.2, dash = []) {
+  ctx.save(); ctx.setLineDash(dash); ctx.strokeStyle = col; ctx.lineWidth = lw;
+  ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
+  ctx.setLineDash([]);
+  const ang = Math.atan2(b.sy - a.sy, b.sx - a.sx);
+  ctx.fillStyle = col; ctx.beginPath();
+  ctx.moveTo(b.sx, b.sy);
+  ctx.lineTo(b.sx - 9 * Math.cos(ang - 0.32), b.sy - 9 * Math.sin(ang - 0.32));
+  ctx.lineTo(b.sx - 9 * Math.cos(ang + 0.32), b.sy - 9 * Math.sin(ang + 0.32));
+  ctx.closePath(); ctx.fill(); ctx.restore();
 }
 
 function drawGeo() {
   if (!DATA || S.scene !== 1) return;
-  const dpr = window.devicePixelRatio || 1;
-  const r = cvGeo.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1, r = cvGeo.getBoundingClientRect();
   if (cvGeo.width !== Math.round(r.width * dpr) || cvGeo.height !== Math.round(r.height * dpr)) {
     cvGeo.width = Math.round(r.width * dpr); cvGeo.height = Math.round(r.height * dpr);
   }
-  ctxGeo.setTransform(dpr, 0, 0, dpr, 0, 0);
+  gCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const W = r.width, H = r.height;
-  ctxGeo.fillStyle = '#000000'; ctxGeo.fillRect(0, 0, W, H);
+  gCtx.fillStyle = '#000'; gCtx.fillRect(0, 0, W, H);
 
-  const m = curM();
-  const tau = m.sae.tau_code;
-  const P = (x, y, z) => proj3(x, y, z, S.geoYaw, S.geoPitch, S.geoZoom, W, H, 380);
-
-  // Subtle coordinate axes (5% light)
+  const m = M(), tau = m.sae.tau_code;
+  const P = (x, y, z) => proj(x, y, z, S.gYaw, S.gPitch, S.gZoom, W, H, 370);
   const o = P(0, 0, 0);
-  const axX = P(0.55, 0, 0), axY = P(0, 0.55, 0), axZ = P(0, 0, 0.55);
-  ctxGeo.strokeStyle = 'rgba(255,255,255,0.10)'; ctxGeo.lineWidth = 1;
-  [[o, axX], [o, axY], [o, axZ]].forEach(([a, b]) => { ctxGeo.beginPath(); ctxGeo.moveTo(a.sx, a.sy); ctxGeo.lineTo(b.sx, b.sy); ctxGeo.stroke(); });
-  ctxGeo.font = 'italic 11.5px Georgia, serif'; ctxGeo.fillStyle = 'rgba(88,196,221,0.55)';
-  ctxGeo.fillText('eje X: d_code (Ridge)', axX.sx + 5, axX.sy);
 
-  // REAL RIDGE HYPERPLANE at X = tau_code!
-  const ridgeBright = S.geoFocus === 'ridge' || S.geoFocus === 'all';
-  const rPts = [P(tau, -0.45, -0.45), P(tau, 0.45, -0.45), P(tau, 0.45, 0.45), P(tau, -0.45, 0.45)];
-  ctxGeo.beginPath();
-  rPts.forEach((pt, i) => i === 0 ? ctxGeo.moveTo(pt.sx, pt.sy) : ctxGeo.lineTo(pt.sx, pt.sy));
-  ctxGeo.closePath();
-  ctxGeo.fillStyle = ridgeBright ? 'rgba(131,193,103,0.11)' : 'rgba(131,193,103,0.02)';
-  ctxGeo.strokeStyle = ridgeBright ? 'rgba(131,193,103,0.75)' : 'rgba(131,193,103,0.14)';
-  ctxGeo.lineWidth = ridgeBright ? 1.4 : 0.8;
-  ctxGeo.fill(); ctxGeo.stroke();
-  if (ridgeBright) {
-    const lp = P(tau, 0.48, 0);
-    ctxGeo.fillStyle = '#83c167'; ctxGeo.textAlign = 'center';
-    ctxGeo.fillText(`Plano Ridge real: u·d_code = ${tau.toFixed(3)} (${(m.sae.acc_code*100).toFixed(1)}%)`, lp.sx, lp.sy - 4);
-    ctxGeo.textAlign = 'left';
-  }
-
-  // Project all REAL tokens
-  geoProj = [];
+  // 1. Quiet mist of ALL 272 REAL tokens (abstracted to low opacity so signal dominates!)
+  geoHits = [];
+  const prosePts = [], codePts = [];
   for (const tok of m.tokens_3d) {
+    if (tok.k === 'prose') prosePts.push(tok.p);
+    if (tok.k === 'code') codePts.push(tok.p);
     const pt = P(tok.p[0], tok.p[1], tok.p[2]);
-    const isCode = tok.k === 'code';
-    const isProse = tok.k === 'prose';
-    const isCon = tok.k === S.concept;
-    const isHN = tok.k === 'hard_neg';
-    let alpha = 0.08, col = '#58c4dd', rad = 2.6;
-    if (S.geoFocus === 'ridge') {
-      alpha = (isCode || isProse) ? 0.78 : 0.05;
-      col = isCode ? '#fc6255' : '#58c4dd';
-      rad = (isCode || isProse) ? 3.2 : 2.0;
-    } else if (S.geoFocus === 'sae') {
-      alpha = isCon ? 0.92 : (isHN ? 0.45 : 0.06);
-      col = isCon ? '#f4d03f' : (isHN ? '#9ca3af' : '#58c4dd');
-      rad = isCon ? 3.8 : 2.2;
-    } else if (S.geoFocus === 'raw') {
-      alpha = 0.07; col = '#58c4dd'; rad = 2.2;
-    } else {
-      alpha = isCon ? 0.85 : 0.48;
-      col = isCode ? '#fc6255' : (isCon ? '#f4d03f' : (isHN ? '#9ca3af' : '#58c4dd'));
-      rad = isCon ? 3.4 : 2.6;
-    }
-    geoProj.push({ type: 'tok', tok, ...pt, alpha, col, rad });
+    const isP = tok.k === 'prose', isC = tok.k === 'code', isCon = tok.k === S.concept;
+    const al = S.geoMode === 'ridge' ? (isP || isC ? 0.22 : 0.04) : (isCon ? 0.30 : 0.05);
+    const col = isC ? '#fc6255' : (isCon ? '#f4d03f' : '#58c4dd');
+    gCtx.globalAlpha = S.gHover === tok ? 1.0 : al;
+    gCtx.beginPath(); gCtx.arc(pt.sx, pt.sy, S.gHover === tok ? 5.5 : 2.4, 0, Math.PI * 2);
+    gCtx.fillStyle = col; gCtx.fill();
+    geoHits.push({ tok, sx: pt.sx, sy: pt.sy });
   }
+  gCtx.globalAlpha = 1;
 
-  // Draw depth-sorted real tokens
-  geoProj.sort((a, b) => b.depth - a.depth);
-  for (const it of geoProj) {
-    const hov = S.geoHover && S.geoHover.type === 'tok' && S.geoHover.tok === it.tok;
-    ctxGeo.globalAlpha = hov ? 1.0 : it.alpha;
-    ctxGeo.beginPath(); ctxGeo.arc(it.sx, it.sy, (hov ? 6 : it.rad) * Math.min(1.4, it.s), 0, Math.PI * 2);
-    ctxGeo.fillStyle = it.col; ctxGeo.fill();
-    if (hov) {
-      ctxGeo.strokeStyle = '#fff'; ctxGeo.lineWidth = 1.5; ctxGeo.stroke();
-      ctxGeo.font = '12px ui-monospace, monospace'; ctxGeo.fillStyle = '#fff';
-      ctxGeo.fillText(it.tok.t, it.sx + 8, it.sy + 4);
-    }
-  }
-  ctxGeo.globalAlpha = 1;
+  if (S.geoMode === 'ridge') {
+    // EXACT Ridge Hyperplane at X = tau_code + ONLY 2 clean real centroids (Prose vs Code)
+    const rp = [P(tau, -0.42, -0.42), P(tau, 0.42, -0.42), P(tau, 0.42, 0.42), P(tau, -0.42, 0.42)];
+    gCtx.beginPath(); rp.forEach((p, i) => i ? gCtx.lineTo(p.sx, p.sy) : gCtx.moveTo(p.sx, p.sy)); gCtx.closePath();
+    gCtx.fillStyle = 'rgba(131,193,103,0.12)'; gCtx.strokeStyle = 'rgba(131,193,103,0.85)'; gCtx.lineWidth = 1.6;
+    gCtx.fill(); gCtx.stroke();
 
-  // Draw REAL SAE feature vectors (W_dec projected into exact same 3D space!)
-  const saeBright = S.geoFocus === 'sae' || S.geoFocus === 'all';
-  const feats = (m.sae.concepts[S.concept] || []).slice(0, 6);
-  for (const f of feats) {
-    // Scale unit vector for visual clarity (0.42 radius)
-    const tip = P(f.p[0] * 1.45, f.p[1] * 1.45, f.p[2] * 1.45);
-    const al = saeBright ? 0.92 : 0.09;
-    ctxGeo.strokeStyle = `rgba(244,208,63,${al})`; ctxGeo.lineWidth = saeBright ? 1.8 : 0.8;
-    ctxGeo.beginPath(); ctxGeo.moveTo(o.sx, o.sy); ctxGeo.lineTo(tip.sx, tip.sy); ctxGeo.stroke();
-    ctxGeo.beginPath(); ctxGeo.arc(tip.sx, tip.sy, saeBright ? 4.8 : 2.5, 0, Math.PI * 2);
-    ctxGeo.fillStyle = `rgba(244,208,63,${al})`; ctxGeo.fill();
-    if (saeBright) {
-      ctxGeo.font = 'italic 11.5px Georgia, serif'; ctxGeo.fillStyle = '#f4d03f';
-      ctxGeo.fillText(`F#${f.id} (${f.toks[0]})`, tip.sx + 7, tip.sy + 3);
-    }
-    geoProj.push({ type: 'sae', f, sx: tip.sx, sy: tip.sy, depth: tip.depth });
-  }
+    const cP = mean3(prosePts), cC = mean3(codePts);
+    const pP = P(cP[0], cP[1], cP[2]), pC = P(cC[0], cC[1], cC[2]);
+    // Halo + clean centroid nodes
+    [[pP, '#58c4dd', 'Prosa en español', 'g(u) ≈ 0.96 · SAE abierto'], [pC, '#fc6255', 'Código Python', 'g(u) ≈ 0.01 · SAE bloqueado']].forEach(([pt, col, title, sub]) => {
+      gCtx.beginPath(); gCtx.arc(pt.sx, pt.sy, 26 * pt.s, 0, Math.PI * 2);
+      gCtx.fillStyle = col === '#58c4dd' ? 'rgba(88,196,221,0.10)' : 'rgba(252,98,85,0.10)'; gCtx.fill();
+      gCtx.beginPath(); gCtx.arc(pt.sx, pt.sy, 6.5, 0, Math.PI * 2);
+      gCtx.fillStyle = col; gCtx.fill(); gCtx.strokeStyle = '#fff'; gCtx.lineWidth = 1.4; gCtx.stroke();
+      gCtx.font = 'italic 13.5px Georgia, serif'; gCtx.fillStyle = col; gCtx.textAlign = 'center';
+      gCtx.fillText(title, pt.sx, pt.sy - 14);
+      gCtx.font = '11px -apple-system, sans-serif'; gCtx.fillStyle = 'rgba(236,230,226,0.65)';
+      gCtx.fillText(sub, pt.sx, pt.sy + 20);
+    });
+    const topR = P(tau, 0.47, 0);
+    gCtx.font = 'italic 13px Georgia, serif'; gCtx.fillStyle = '#83c167'; gCtx.textAlign = 'center';
+    gCtx.fillText(`Frontera Ridge real · ${(m.sae.acc_code * 100).toFixed(1)}%`, topR.sx, topR.sy - 4);
+    gCtx.textAlign = 'left';
+  } else {
+    // CLEAN 2-VECTOR CONTRAST: Mean SAE Group direction (gold) vs 1 Raw Polysemantic Neuron (coral)!
+    const feats = (m.sae.concepts[S.concept] || []).slice(0, 6);
+    const saeDir = mean3(feats.map(f => f.p));
+    const normS = Math.hypot(saeDir[0], saeDir[1], saeDir[2]) || 1;
+    const tipS = P((saeDir[0] / normS) * 0.44, (saeDir[1] / normS) * 0.44, (saeDir[2] / normS) * 0.44);
+    drawArrow(gCtx, o, tipS, '#f4d03f', 2.8);
+    gCtx.font = 'italic 13.5px Georgia, serif'; gCtx.fillStyle = '#f4d03f';
+    gCtx.fillText(`Grupo SAE (${feats.length} dirs limpias)`, tipS.sx + 10, tipS.sy - 2);
+    gCtx.font = '11px ui-monospace, monospace'; gCtx.fillStyle = 'rgba(244,208,63,0.75)';
+    gCtx.fillText(feats.slice(0, 3).map(f => f.toks[0]).join(' · '), tipS.sx + 10, tipS.sy + 14);
 
-  // Draw REAL Raw Polysemantic Neuron vector (w2[:, n_top])!
-  const rawBright = S.geoFocus === 'raw' || S.geoFocus === 'all';
-  const rn = m.raw_neurons[S.concept];
-  if (rn) {
-    const rTip = P(rn.p[0] * 1.6, rn.p[1] * 1.6, rn.p[2] * 1.6);
-    const al = rawBright ? 0.95 : 0.08;
-    ctxGeo.strokeStyle = `rgba(252,98,85,${al})`; ctxGeo.lineWidth = rawBright ? 2.4 : 0.8;
-    ctxGeo.setLineDash([4, 3]);
-    ctxGeo.beginPath(); ctxGeo.moveTo(o.sx, o.sy); ctxGeo.lineTo(rTip.sx, rTip.sy); ctxGeo.stroke();
-    ctxGeo.setLineDash([]);
-    ctxGeo.beginPath(); ctxGeo.arc(rTip.sx, rTip.sy, rawBright ? 6.5 : 2.8, 0, Math.PI * 2);
-    ctxGeo.fillStyle = `rgba(252,98,85,${al})`; ctxGeo.fill();
-    if (rawBright) {
-      ctxGeo.font = 'italic 12px Georgia, serif'; ctxGeo.fillStyle = '#fc6255';
-      ctxGeo.fillText(`1 Neurona L${rn.layer}#N${rn.neuron} (d=+${rn.cohens_d})`, rTip.sx + 9, rTip.sy);
-      ctxGeo.font = '11px ui-monospace, monospace'; ctxGeo.fillStyle = 'rgba(252,98,85,0.82)';
-      ctxGeo.fillText(`tokens: ${rn.top_tokens.slice(0, 4).join(' · ')}`, rTip.sx + 9, rTip.sy + 15);
-    }
-    geoProj.push({ type: 'raw', rn, sx: rTip.sx, sy: rTip.sy, depth: rTip.depth });
+    const rn = m.raw_neurons[S.concept];
+    const normR = Math.hypot(rn.p[0], rn.p[1], rn.p[2]) || 1;
+    const tipR = P((rn.p[0] / normR) * 0.44, (rn.p[1] / normR) * 0.44, (rn.p[2] / normR) * 0.44);
+    drawArrow(gCtx, o, tipR, '#fc6255', 2.4, [5, 4]);
+    gCtx.font = 'italic 13.5px Georgia, serif'; gCtx.fillStyle = '#fc6255';
+    gCtx.fillText(`1 neurona cruda (L${rn.layer}#N${rn.neuron})`, tipR.sx + 10, tipR.sy - 2);
+    gCtx.font = '11px ui-monospace, monospace'; gCtx.fillStyle = 'rgba(252,98,85,0.75)';
+    gCtx.fillText('mezcla: ' + rn.top_tokens.slice(0, 3).join(' · '), tipR.sx + 10, tipR.sy + 14);
   }
 }
 
-/* ==================== SCENE 3: REAL LoRA BOTTLE-NECK & SINGULAR VALUES ==================== */
-const cvLora = document.getElementById('cv-lora');
-const ctxLora = cvLora.getContext('2d');
-function toggleLoraVis() {
-  S.loraShow = !S.loraShow;
-  document.getElementById('btn-lora-vis').textContent = S.loraShow ? 'LoRA activo (ver W congelada)' : 'Solo W congelada (activar LoRA)';
+/* ==================== SCENE 3: ONE CLEAN LoRA + LAYER SILHOUETTE ==================== */
+const cvLora = document.getElementById('cv-lora'), lCtx = cvLora.getContext('2d');
+function toggleLora() {
+  S.loraOn = !S.loraOn;
+  document.getElementById('btn-lora-t').textContent = S.loraOn ? 'LoRA activo (ver solo W congelada)' : 'Solo W congelada (activar LoRA)';
+  renderAll();
 }
-function loraCamReset() { S.loraYaw = -0.34; S.loraPitch = 0.20; }
+function loraReset() { S.lYaw = -0.32; S.lPitch = 0.18; }
 
-function renderLoraPanels() {
-  if (!DATA) return;
-  const m = curM();
-  const saeSet = new Set(m.arch.sae_layers);
-  const maxRel = Math.max(...m.lora.layer_rel_pct, 0.1);
-  document.getElementById('lora-layers').innerHTML = m.lora.layer_rel_pct.map((v, li) => {
-    const isS = saeSet.has(li);
-    return `<div class="bar-row mono">
-      <span style="color:${isS ? 'var(--gold)' : 'var(--muted)'}">L${li}${isS ? '*' : ''}</span>
-      <div class="bar-track"><div class="bar-fill" style="width:${(v / maxRel * 100).toFixed(1)}%;background:${isS ? 'var(--gold)' : 'var(--coral)'}"></div></div>
-      <span style="text-align:right;color:var(--ivory)">${v.toFixed(2)}%</span>
-    </div>`;
-  }).join('');
-
-  const svs = m.lora.singular_values || [];
-  const maxSv = Math.max(...svs, 0.01);
-  document.getElementById('lora-svs').innerHTML = svs.map((v, i) => `
-    <div class="bar-row mono">
-      <span style="color:var(--muted)">σ${i + 1}</span>
-      <div class="bar-track"><div class="bar-fill" style="width:${(v / maxSv * 100).toFixed(1)}%;background:var(--coral)"></div></div>
-      <span style="text-align:right;color:var(--ivory)">${v.toFixed(3)}</span>
-    </div>`).join('');
-
-  const modsHtml = (m.lora.spot_modules || []).map(x => `${x.module} (${x.shape[0]}×${x.shape[1]}): <strong>${x.rel_delta_pct}%</strong>`).join(' · ');
-  document.getElementById('lora-summary').innerHTML =
-    `<strong>${m.name}</strong> · Total: ${m.arch.total_params_m}M params · LoRA r=${m.lora.rank} (${m.lora.loss_mode}): <strong>${m.lora.lora_params_m}M (${m.lora.lora_pct}%)</strong> · dev_nll=${m.lora.best_dev_nll}<br>Capa L${m.arch.spot_layer}: ${modsHtml}`;
-}
-
-function drawLora3D() {
+function drawLora() {
   if (!DATA || S.scene !== 2) return;
-  const dpr = window.devicePixelRatio || 1;
-  const r = cvLora.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1, r = cvLora.getBoundingClientRect();
   if (cvLora.width !== Math.round(r.width * dpr) || cvLora.height !== Math.round(r.height * dpr)) {
     cvLora.width = Math.round(r.width * dpr); cvLora.height = Math.round(r.height * dpr);
   }
-  ctxLora.setTransform(dpr, 0, 0, dpr, 0, 0);
+  lCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const W = r.width, H = r.height;
-  ctxLora.fillStyle = '#000'; ctxLora.fillRect(0, 0, W, H);
+  lCtx.fillStyle = '#000'; lCtx.fillRect(0, 0, W, H);
 
-  const m = curM();
-  const P = (x, y, z) => proj3(x, y, z, S.loraYaw, S.loraPitch, 1.05, W, H, 1.0);
+  const m = M();
+  const P = (x, y, z) => proj(x, y, z, S.lYaw, S.lPitch, 1.0, W, H * 0.72, 1.0);
   const quad = (pts, fill, stroke, lw = 1) => {
-    ctxLora.beginPath(); pts.forEach((p, i) => i === 0 ? ctxLora.moveTo(p.sx, p.sy) : ctxLora.lineTo(p.sx, p.sy));
-    ctxLora.closePath(); ctxLora.fillStyle = fill; ctxLora.fill(); ctxLora.strokeStyle = stroke; ctxLora.lineWidth = lw; ctxLora.stroke();
+    lCtx.beginPath(); pts.forEach((p, i) => i ? lCtx.lineTo(p.sx, p.sy) : lCtx.moveTo(p.sx, p.sy)); lCtx.closePath();
+    lCtx.fillStyle = fill; lCtx.fill(); lCtx.strokeStyle = stroke; lCtx.lineWidth = lw; lCtx.stroke();
   };
 
-  // Frozen W slab (dim!)
-  const wPts = [P(0, 45, -52), P(0, 45, 52), P(0, -85, 52), P(0, -85, -52)];
-  quad(wPts, 'rgba(88,196,221,0.04)', 'rgba(88,196,221,0.28)', 1.2);
-  const wL = P(0, -104, 0);
-  ctxLora.font = 'italic 12px Georgia, serif'; ctxLora.fillStyle = 'rgba(88,196,221,0.6)'; ctxLora.textAlign = 'center';
-  ctxLora.fillText(`W congelada (${m.arch.hidden_size}×${m.arch.mlp_dim} · sin modificar)`, wL.sx, wL.sy);
+  // Giant frozen W slab (dim!)
+  quad([P(0, 50, -48), P(0, 50, 48), P(0, -68, 48), P(0, -68, -48)], 'rgba(88,196,221,0.035)', 'rgba(88,196,221,0.26)', 1.2);
+  const wl = P(0, -86, 0);
+  lCtx.font = 'italic 12.5px Georgia, serif'; lCtx.fillStyle = 'rgba(88,196,221,0.6)'; lCtx.textAlign = 'center';
+  lCtx.fillText(`W congelada (${(100 - m.lora.lora_pct).toFixed(2)}% sin tocar)`, wl.sx, wl.sy);
 
-  // Input x -> Output y
-  const pIn = P(-160, -10, 0), pOut = P(160, -10, 0);
-  ctxLora.strokeStyle = 'rgba(88,196,221,0.35)'; ctxLora.lineWidth = 1.5;
-  ctxLora.beginPath(); ctxLora.moveTo(pIn.sx, pIn.sy); ctxLora.lineTo(pOut.sx, pOut.sy); ctxLora.stroke();
-  ctxLora.fillStyle = '#83c167'; ctxLora.fillText(`x ∈ ℝ^${m.arch.hidden_size}`, pIn.sx, pIn.sy + 20);
-  ctxLora.fillStyle = '#ece6e2'; ctxLora.fillText(S.loraShow ? 'y = W·x + (α/r)·B·A·x' : 'y = W·x', pOut.sx, pOut.sy + 20);
+  // Main vector path
+  const pIn = P(-175, -8, 0), pOut = P(175, -8, 0);
+  lCtx.strokeStyle = 'rgba(88,196,221,0.35)'; lCtx.lineWidth = 1.5;
+  lCtx.beginPath(); lCtx.moveTo(pIn.sx, pIn.sy); lCtx.lineTo(pOut.sx, pOut.sy); lCtx.stroke();
+  lCtx.fillStyle = '#83c167'; lCtx.fillText('entrada x', pIn.sx, pIn.sy + 20);
+  lCtx.fillStyle = '#ece6e2'; lCtx.fillText(S.loraOn ? 'W·x + ΔW·x' : 'W·x', pOut.sx, pOut.sy + 20);
 
-  // Parallel LoRA rank-16 bottleneck driven by REAL 16 singular values!
-  const al = S.loraShow ? 1.0 : 0.12;
-  const svs = m.lora.singular_values || [];
-  const maxSv = Math.max(...svs, 0.01);
-  const aPts = [P(-55, 118, 22), P(-55, 118, 56), P(-55, 68, 56), P(-55, 68, 22)];
-  const bPts = [P(55, 118, 22), P(55, 118, 56), P(55, 68, 56), P(55, 68, 22)];
-  quad(aPts, `rgba(252,98,85,${0.10*al})`, `rgba(252,98,85,${0.85*al})`, 1.4);
-  quad(bPts, `rgba(252,98,85,${0.10*al})`, `rgba(252,98,85,${0.85*al})`, 1.4);
+  // Tiny coral bottleneck r=16 (with REAL singular values as node radii!)
+  const al = S.loraOn ? 1.0 : 0.12;
+  const svs = m.lora.singular_values || [], maxSv = Math.max(...svs, 0.01);
+  const pA = P(-52, 86, 32), pB = P(52, 86, 32);
+  quad([P(-52, 108, 18), P(-52, 108, 46), P(-52, 64, 46), P(-52, 64, 18)], `rgba(252,98,85,${0.1*al})`, `rgba(252,98,85,${0.85*al})`, 1.4);
+  quad([P(52, 108, 18), P(52, 108, 46), P(52, 64, 46), P(52, 64, 18)], `rgba(252,98,85,${0.1*al})`, `rgba(252,98,85,${0.85*al})`, 1.4);
+  lCtx.strokeStyle = `rgba(252,98,85,${0.5*al})`; lCtx.lineWidth = 1.4;
+  lCtx.beginPath(); lCtx.moveTo(pIn.sx, pIn.sy); lCtx.lineTo(pA.sx, pA.sy); lCtx.stroke();
+  lCtx.beginPath(); lCtx.moveTo(pB.sx, pB.sy); lCtx.lineTo(pOut.sx, pOut.sy); lCtx.stroke();
 
-  // Funnel lines + 16 real singular-value nodes in the center!
-  const pA = P(-55, 93, 39), pB = P(55, 93, 39);
-  ctxLora.strokeStyle = `rgba(252,98,85,${0.48*al})`; ctxLora.lineWidth = 1.4;
-  ctxLora.beginPath(); ctxLora.moveTo(pIn.sx, pIn.sy); ctxLora.lineTo(pA.sx, pA.sy); ctxLora.stroke();
-  ctxLora.beginPath(); ctxLora.moveTo(pB.sx, pB.sy); ctxLora.lineTo(pOut.sx, pOut.sy); ctxLora.stroke();
-
-  const nNodes = Math.min(16, svs.length || 16);
-  for (let i = 0; i < nNodes; i++) {
-    const frac = (svs[i] || 0.5) / maxSv;
-    const ny = 68 + (i / Math.max(1, nNodes - 1)) * 50;
-    const pn = P(0, ny, 39);
-    ctxLora.strokeStyle = `rgba(252,98,85,${(0.15 + 0.7 * frac) * al})`; ctxLora.lineWidth = 0.7 + 1.1 * frac;
-    ctxLora.beginPath(); ctxLora.moveTo(pA.sx, pA.sy); ctxLora.lineTo(pn.sx, pn.sy); ctxLora.lineTo(pB.sx, pB.sy); ctxLora.stroke();
-    ctxLora.beginPath(); ctxLora.arc(pn.sx, pn.sy, 2.2 + 3.2 * frac, 0, Math.PI * 2);
-    ctxLora.fillStyle = `rgba(252,98,85,${(0.35 + 0.65 * frac) * al})`; ctxLora.fill();
+  // Only draw top 8 singular channels cleanly (abstracted from 16 so zero clutter!)
+  for (let i = 0; i < 8; i++) {
+    const f = (svs[i] || 0.2) / maxSv;
+    const ny = 66 + (i / 7) * 40;
+    const pn = P(0, ny, 32);
+    lCtx.strokeStyle = `rgba(252,98,85,${(0.2 + 0.75 * f) * al})`; lCtx.lineWidth = 0.8 + 1.4 * f;
+    lCtx.beginPath(); lCtx.moveTo(pA.sx, pA.sy); lCtx.lineTo(pn.sx, pn.sy); lCtx.lineTo(pB.sx, pB.sy); lCtx.stroke();
+    lCtx.beginPath(); lCtx.arc(pn.sx, pn.sy, 2.2 + 3.4 * f, 0, Math.PI * 2);
+    lCtx.fillStyle = `rgba(252,98,85,${al})`; lCtx.fill();
   }
-  const lTop = P(0, 134, 39);
-  ctxLora.fillStyle = `rgba(252,98,85,${al})`;
-  ctxLora.fillText(`Cuello de botella real r = ${m.lora.rank} (tamaño = σ₁…σ₁₆ reales · ${m.lora.lora_pct}% params)`, lTop.sx, lTop.sy);
-  ctxLora.textAlign = 'left';
+  const tl = P(0, 124, 32);
+  lCtx.fillStyle = `rgba(252,98,85,${al})`;
+  lCtx.fillText(`Bypass LoRA r=16 (${m.lora.lora_pct}% parámetros · grosor = σ reales)`, tl.sx, tl.sy);
+
+  // BOTTOM STRIP: ONE single clean layer silhouette sparkline (replaces 40 noisy bars!)
+  const rels = m.lora.layer_rel_pct, maxR = Math.max(...rels, 0.1);
+  const saeSet = new Set(m.arch.sae_layers);
+  const padX = 54, baseY = H - 28, spanW = W - padX * 2, maxH = 54;
+  lCtx.strokeStyle = 'rgba(255,255,255,0.10)'; lCtx.lineWidth = 1;
+  lCtx.beginPath(); lCtx.moveTo(padX, baseY); lCtx.lineTo(W - padX, baseY); lCtx.stroke();
+
+  // Smooth curve of ||ΔW|| / ||W|| across layers
+  lCtx.beginPath();
+  rels.forEach((v, i) => {
+    const x = padX + (i / Math.max(1, rels.length - 1)) * spanW;
+    const y = baseY - (v / maxR) * maxH;
+    i === 0 ? lCtx.moveTo(x, y) : lCtx.lineTo(x, y);
+  });
+  lCtx.strokeStyle = S.loraOn ? '#fc6255' : 'rgba(252,98,85,0.2)'; lCtx.lineWidth = 2; lCtx.stroke();
+
+  rels.forEach((v, i) => {
+    const x = padX + (i / Math.max(1, rels.length - 1)) * spanW;
+    const y = baseY - (v / maxR) * maxH;
+    const isS = saeSet.has(i);
+    if (isS) {
+      lCtx.beginPath(); lCtx.arc(x, y, 4, 0, Math.PI * 2);
+      lCtx.fillStyle = '#f4d03f'; lCtx.fill();
+    }
+  });
+  lCtx.font = '11px -apple-system, sans-serif'; lCtx.fillStyle = 'rgba(236,230,226,0.5)';
+  lCtx.textAlign = 'left'; lCtx.fillText('L0 (inicio)', padX, baseY + 16);
+  lCtx.textAlign = 'center'; lCtx.fillStyle = '#f4d03f'; lCtx.fillText(`● Banda media SAE (L${m.arch.sae_layers.join(',')})`, W / 2, baseY + 16);
+  lCtx.textAlign = 'right'; lCtx.fillStyle = 'rgba(236,230,226,0.5)'; lCtx.fillText(`L${rels.length - 1} (ortografía intacta)`, W - padX, baseY + 16);
+  lCtx.textAlign = 'left';
 }
 
-function tick() {
-  S.t += 0.015;
-  drawGeo();
-  drawLora3D();
-  requestAnimationFrame(tick);
-}
+function loop() { S.t += 0.015; drawGeo(); drawLora(); requestAnimationFrame(loop); }
 
-// Orbit + hover picking for Scene 2 (Real 3D Geometry)
-let gDrag = false, glx = 0, gly = 0;
-cvGeo.addEventListener('pointerdown', e => { gDrag = true; glx = e.clientX; gly = e.clientY; cvGeo.setPointerCapture(e.pointerId); });
-cvGeo.addEventListener('pointerup', () => { gDrag = false; });
+// Interactions
+let gd = false, gx = 0, gy = 0;
+cvGeo.addEventListener('pointerdown', e => { gd = true; gx = e.clientX; gy = e.clientY; cvGeo.setPointerCapture(e.pointerId); });
+cvGeo.addEventListener('pointerup', () => { gd = false; });
 cvGeo.addEventListener('pointermove', e => {
   const r = cvGeo.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
-  if (gDrag) {
-    S.geoYaw += (e.clientX - glx) * 0.008;
-    S.geoPitch = Math.max(-1.1, Math.min(1.1, S.geoPitch + (e.clientY - gly) * 0.008));
-    glx = e.clientX; gly = e.clientY;
-  } else {
-    let best = null, bd = 14;
-    for (const it of geoProj) {
-      const d = Math.hypot(it.sx - mx, it.sy - my);
-      if (d < bd) { bd = d; best = it; }
-    }
-    S.geoHover = best;
-    const hEl = document.getElementById('geo-hover');
-    if (best && best.type === 'tok') {
-      hEl.innerHTML = `Token real: <strong style="color:#fff">"${best.tok.t}"</strong> (${best.tok.k})<br>u·d_code = ${best.tok.uc >= 0 ? '+' : ''}${best.tok.uc} · Compuerta Ridge g(u) = <strong style="color:${best.tok.g < 0.2 ? 'var(--coral)' : 'var(--green)'}">${best.tok.g}</strong>`;
-    } else if (best && best.type === 'sae') {
-      hEl.innerHTML = `<strong style="color:var(--gold)">Feature SAE F#${best.f.id}</strong> (d=+${best.f.d})<br>Logit Lens: ${best.f.toks.join(' · ')} | pos=${best.f.pos} vs hn=${best.f.hn}`;
-    } else if (best && best.type === 'raw') {
-      hEl.innerHTML = `<strong style="color:var(--coral)">1 Neurona Cruda L${best.rn.layer}#N${best.rn.neuron}</strong> (d=+${best.rn.cohens_d})<br>Logit Lens polisemántico: ${best.rn.top_tokens.join(' · ')}`;
-    }
+  if (gd) { S.gYaw += (e.clientX - gx) * 0.008; S.gPitch = Math.max(-1.1, Math.min(1.1, S.gPitch + (e.clientY - gy) * 0.008)); gx = e.clientX; gy = e.clientY; }
+  else {
+    let best = null, bd = 12;
+    for (const h of geoHits) { const d = Math.hypot(h.sx - mx, h.sy - my); if (d < bd) { bd = d; best = h.tok; } }
+    S.gHover = best;
+    document.getElementById('geo-hover').textContent = best
+      ? `"${best.t}" (${best.k}) · u·d_code=${best.uc >= 0 ? '+' : ''}${best.uc} · g(u)=${best.g}`
+      : 'Arrastra para rotar · pasa sobre un punto para ver el token real';
   }
 });
 cvGeo.addEventListener('wheel', e => { e.preventDefault(); geoZoom(e.deltaY > 0 ? 0.92 : 1.09); }, { passive: false });
 
-// Orbit for Scene 3 (LoRA 3D)
-let lDrag = false, llx = 0, lly = 0;
-cvLora.addEventListener('pointerdown', e => { lDrag = true; llx = e.clientX; lly = e.clientY; cvLora.setPointerCapture(e.pointerId); });
-cvLora.addEventListener('pointerup', () => { lDrag = false; });
+let ld = false, lx = 0, ly = 0;
+cvLora.addEventListener('pointerdown', e => { ld = true; lx = e.clientX; ly = e.clientY; cvLora.setPointerCapture(e.pointerId); });
+cvLora.addEventListener('pointerup', () => { ld = false; });
 cvLora.addEventListener('pointermove', e => {
-  if (!lDrag) return;
-  S.loraYaw += (e.clientX - llx) * 0.008;
-  S.loraPitch = Math.max(-0.9, Math.min(0.9, S.loraPitch + (e.clientY - lly) * 0.008));
-  llx = e.clientX; lly = e.clientY;
+  if (!ld) return;
+  S.lYaw += (e.clientX - lx) * 0.008; S.lPitch = Math.max(-0.9, Math.min(0.9, S.lPitch + (e.clientY - ly) * 0.008));
+  lx = e.clientX; ly = e.clientY;
 });
 
 init();
