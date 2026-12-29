@@ -39,7 +39,7 @@ def get_engine() -> GoldenBridgeEngine:
             target = next((m["path"] for m in models if m["name"] == preferred), None)
         if target is None:
             target = next((m["path"] for m in models if "1.2B" in m["name"]), models[0]["path"])
-        _engine = GoldenBridgeEngine(target, dtype="float32")
+        _engine = GoldenBridgeEngine(target, dtype="float32", load_code_lora=True)
         _engine.discover_concepts()
         if _engine.sae_file.exists():
             _engine.discover_sae()
@@ -49,6 +49,7 @@ def get_engine() -> GoldenBridgeEngine:
 class LoadModelRequest(BaseModel):
     model_name: str
     train_sae: bool = False
+    load_code_lora: bool = True
 
 
 class GenerateRequest(BaseModel):
@@ -93,7 +94,7 @@ def api_load_model(req: LoadModelRequest) -> dict[str, Any]:
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     with _lock:
-        _engine = GoldenBridgeEngine(target, dtype="float32")
+        _engine = GoldenBridgeEngine(target, dtype="float32", load_code_lora=req.load_code_lora)
         _engine.discover_concepts()
         if req.train_sae or _engine.sae_file.exists():
             _engine.discover_sae()

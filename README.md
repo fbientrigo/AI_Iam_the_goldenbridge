@@ -55,7 +55,7 @@ Basado en **Hinton & Zemel (NeurIPS 1993)** (*Helmholtz Free Energy*), **Aliahma
 | [goldenbridge_lite.py](goldenbridge_lite.py) | **Versión 100 % mecanística (170 líneas)**: TopK SAE + *hard negatives* + compuerta Ridge cerrada (`INV-03`, cero regex, cero SVD) |
 | [train_code_lora.py](train_code_lora.py) | Entrenamiento **LoRA puro PyTorch** (sin `peft`, `labels=-100`, `assert_no_leakage()`) + benchmark *held-out* |
 | [sae.py](sae.py) + [engine.py](engine.py) + [concepts.py](concepts.py) | Motor completo multi-arquitectura (`LFM2`, `Qwen2`, `Llama`, `Gemma`) con 4 modos (`sae_clamp`, `feature_clamp`, `hybrid`, `neurons`) |
-| [app.py](app.py) + [static/index.html](static/index.html) | Laboratorio web interactivo (`http://127.0.0.1:8765`) con cambio de modelo al vuelo y switch de compuerta |
+| [app.py](app.py) + [static/index.html](static/index.html) + [export_viz_data.py](export_viz_data.py) | **Visualizador 3D real estilo 3Blue1Brown** (`static/viz_data.json`: nube 3D PCA real + plano Ridge + SVD LoRA `r=16` + 3 interruptores Feynman) con carga **WASM/WebGPU** (`Transformers.js v3`) y puente local `app.py` (`127.0.0.1:8765`) |
 | [eval_suite.py](eval_suite.py) | Batería de invariantes (`INV-01`..`INV-05`: desayuno, código, lógica `mamífero` + `45`, regresión HTTP) |
 | [docs/ULS_WORKSHOP_GOLDEN_BRIDGE.md](docs/ULS_WORKSHOP_GOLDEN_BRIDGE.md) | Material docente completo con *Logit Lens*, ejemplos comparativos y las 10 referencias oficiales |
 
