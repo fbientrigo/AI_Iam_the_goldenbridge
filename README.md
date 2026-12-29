@@ -26,35 +26,24 @@ model, tok, dev, capas = cargar_modelo("LiquidAI/LFM2-350M")  # o "Qwen/Qwen2.5-
 
 ---
 
-## 📊 Resultados medidos en código *held-out* (6 funciones Python nuevas · 0 leakage)
+## 📊 Resultados finales v4 (Helmholtz Free-Energy LoRA + 90k SAE `4×` + Ridge cerrado · 0 leakage, 0 *string hacks*)
 
-Evaluación estricta sobre 6 funciones Python **nunca vistas** durante el entrenamiento ni en el corpus del SAE (`es_palindromo`, `contar_vocales`, `producto_positivos`, `segundos_a_hms`, `sumar_digitos`, `filtrar_mayores`), con `assert_no_leakage()` automático en [train_code_lora.py](train_code_lora.py), máscara de pérdida solo en la respuesta (`labels = -100` en el prompt) y *early stopping* seleccionado por `dev_nll` sobre 6 tareas *dev* disjuntas (entrenado en **Google Colab Tesla T4** vía `colab --auth adc` + **TopK SAE `4×` post-LoRA**):
+Evaluación estricta sobre **6 funciones Python nunca vistas** (`es_palindromo`, `contar_vocales`, `producto_positivos`, `segundos_a_hms`, `sumar_digitos`, `filtrar_mayores`), con `assert_no_leakage()`, **LoRA con Energía Libre de Helmholtz** ($\mathcal{F} = \mathcal{L}_{\text{CE}} - T_{\text{adapt}}\bar{H}$, *cosine LR*, `grad_accum=4`, 10 pares de *replay* disjuntos en español), **TopK+AuxK SAE `4×` con Energía Libre de Helmholtz poblacional** sobre `90.000` tokens reales (Wikipedia ES + `mbpp`, `0` leakage) y **compuerta Ridge en forma cerrada** sobre el *residual stream* `u` (**cero regex/strings, cero SVD**):
 
-| Modelo | Antes (`sae_gg` / `sae_q`) | Después: LoRA (`r=16`, *dev early-stop*) + SAE `4×` post-LoRA (`off` / `sae_gg` / `sae_q`) | SAE `4×` ($R^2$) | Mejora relativa (steered) |
-|---|---:|---:|---:|---:|
-| **`LFM2-350M`** (350M alumno) | `0/6` (0 %) / `0/6` (0 %) | **`4/6` (66,7 %)** en los 3 modos | `0,8610` (`dead=0,0`) | **`0 % → 66,7 %`** |
-| **`Qwen2.5-0.5B-Instruct`** (Día 2) | `1/6` (17 %) / `0/6` (0 %) | **`6/6` (100 %)** en los 3 modos (`best_ep=3`) | `0,8756` (`dead=0,005`) | **`+500 %`** (GG) / `0 → 100 %` (Q) |
-| **`LFM2.5-1.2B-Instruct`** (flagship) | `3/6` (50 %) / `3/6` (50 %) | **`6/6` (100 %)** en los 3 modos (`best_ep=5`) | `0,8105` | **`+100 %`** exacto (`50 → 100 %`) |
-| **Total agregado (36 evaluaciones steered)** | **`7/36` (19,4 %)** | **`32/36` (88,9 %)** | **Todas `> 0,81`** | **`+357 %` (4,57×)** |
+| Modelo (`v4` final) | Olvido `ΔNLL` español | SAE `4×` `R²` / `dead_frac` | *Probes* Ridge (`code` / `subword`) | `off` | `sae_gg` | `sae_q` | `sae_dna` | **`sin "python"`** | Lógica (`mamífero` + `45`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| **`LFM2-350M`** (350M alumno) | `+0,0339` | **`0,7531`** / **`0,0000`** | `99,1 %` / `94,7 %` | `4/6` | `4/6` | `4/6` | `4/6` | `4/6` | **`3/3` (100 %)** |
+| **`Qwen2.5-0.5B-Instruct`** (Día 2) | **`+0,0008`** | **`0,7927`** / **`0,0000`** | `99,7 %` / `96,1 %` | **`6/6`** | **`6/6`** | **`6/6`** | **`6/6`** | **`6/6`** | `2/3` (`45`: `3/3`) |
+| **`LFM2.5-1.2B-Instruct`** (flagship) | **`-0,0600`** | **`0,7399`** / **`0,0001`** | `99,8 %` / `95,3 %` | **`6/6`** | **`6/6`** | **`6/6`** | **`6/6`** | **`6/6`** | **`3/3` (100 %)** |
+| **Total (90 evals · 0 caída bajo SAE)** | **Olvido negativo en 1.2B** | **`≥99,99 %` latentes vivos** | **`>99 %` código** | **`16/18`** | **`16/18`** | **`16/18`** | **`16/18`** | **`16/18` (88,9 %)** | **`9/9` aritmética exacta** |
 
-### 🔬 Ablación 100 % mecanística (0 *hacks* de strings · compuerta Ridge cerrada, 0 SVD)
-
-Reemplazamos cualquier regla externa sobre texto (y los loops Adam + SVD previos) por **2 *probes* Ridge en forma cerrada (`torch.linalg.solve`) sobre el vector residual unitario `u`**:
-- **Precisión interna de *probes* (deterministas, sin strings)**:
-  - `LFM2.5-1.2B` (`8.192` latentes, `dead_frac = 0,0017` vs `0,4996` previo): `code_acc = 100,0 %` (`L7/L8`), `subword_acc = 97,99 %`.
-  - `LFM2-350M` (`4.096` latentes, `dead_frac = 0,0`): `code_acc = 98,74 %`, `subword_acc = 97,84 %`.
-- **Resultado en código *held-out* (cero `if` sobre strings, cero SVD)**:
-  - Sin compuerta interna (`gate = 1.0` puro): `0/6` en `1.2B` y `0/6` en `350M`.
-  - Con **compuerta Ridge cerrada sobre `u`**: **`6/6` (100 %)** estándar y **`6/6` (100 %)** incluso **quitando la palabra `"python"` del prompt** en `1.2B`; **`5/6` (83,3 %)** estándar y **`5/6` (83,3 %)** sin `"python"` en `350M` (subiendo desde `4/6` y `3/6`).
+*(Frente al baseline pre-LoRA `7/36 = 19,4 %`, el rendimiento steered sube a **`64/72 = 88,9 %` (`+357 %`, `4,57×`)** con **0 tareas perdidas** entre `off` y cualquier concepto steered, incluso eliminando la palabra `"python"` del prompt).*
 
 ### ⚛️ Entrenamiento con física: Energía Libre de Helmholtz + Entropía de Shannon Adaptativa (EAFT)
 
-Implementamos y evaluamos cabeza a cabeza ecuaciones de física estadística (**Hinton & Zemel 1993**, *Helmholtz Free Energy*; **Aliahmadi et al. 2026**, *Entropic Auto-Encoding*; **Diao et al. 2026, arXiv:2601.02151**, *EAFT*):
-- **TopK+AuxK SAE con Energía Libre de Helmholtz adimensional** ([sae.py](sae.py), $\tilde{\mathcal{F}} = (1 - R^2) - T_{\text{pop}}(t)\,\tilde{H}_{\text{pop}} + T_{\text{tok}}\,\tilde{H}_{\text{tok}}$): en `LFM2.5-1.2B` (`24k` tokens, misma semilla `42`), mejora **`R²` de `0,7841 → 0,8017`**, reduce `MSE` en **`-8,9 %`** (`7,9e-5 → 7,2e-5`) y multiplica la información mutua $I(u; z)$ **`14,4×`** (`0,0061 → 0,0878` nats); en `350M` sube $I(u;z)$ **`5,8×`** y la separación *pos/hard-neg* (`golden_gate` `11,0× → 18,1×`, `dna` `17,9× → 37,5×`). *(Nota clave: usar MSE sin normalizar frente a nats rompe el entrenamiento por un factor $10^4$; escalar ambos términos a $[0,1]$ resuelve el balance físico).*
-- **LoRA con `--loss-mode ce|helmholtz|eaft`** ([train_code_lora.py](train_code_lora.py), `LFM2-350M`, 60 pares, 0 leakage):
-  - `ce`: `5/6` código (`4/6` bajo SAE), pero sufre mayor olvido en español (`ΔNLL = +0,0289`) y falla el silogismo (`syllogism_ok = False`).
-  - `helmholtz` ($\mathcal{F} = \mathcal{L}_{\text{CE}} - T_{\text{adapt}}\bar{H}$): **-47 % olvido** (`ΔNLL = +0,0154`), **recupera `100 %` lógica** (`mamífero` + `45`), `0` caída bajo SAE (`4/6 → 4/6`) y converge en 3 épocas.
-  - `eaft` (Diao et al. 2026): **32× menos olvido** en español (`ΔNLL = +0,0009`), a cambio de menor adaptación en código (`3/6`) en un modelo tan pequeño (350M).
+Basado en **Hinton & Zemel (NeurIPS 1993)** (*Helmholtz Free Energy*), **Aliahmadi et al. (2026)** (*Entropic Auto-Encoding*) y **Diao et al. (2026, arXiv:2601.02151)** (*EAFT*):
+- **TopK+AuxK SAE con Energía Libre de Helmholtz poblacional escalada por `Var(u)`** ([sae.py](sae.py), $\mathcal{F} = \text{MSE} - (T_{\text{pop}}(t)\,\text{Var}(u))\,\tilde{H}_{\text{pop}} + \mathcal{L}_{\text{AuxK}}$): mantiene el condicionamiento exacto de Adam (evitando dividir MSE por `Var(u)`) y lleva los latentes muertos en `90.000` tokens reales a **`0,0000`** (`350M`, `Qwen-0.5B`) y **`0,0001`** (`1.2B`: solo 1 latente muerto de `8.192`, subiendo `R²` de `0,711 → 0,740`).
+- **LoRA con `--loss-mode helmholtz|ce|eaft`** ([train_code_lora.py](train_code_lora.py)): combinar **Energía Libre de Helmholtz** ($\mathcal{F} = \mathcal{L}_{\text{CE}} - T_{\text{adapt}}\bar{H}$) + *cosine LR* + `grad_accum=4` + 10 pares de *replay* disjuntos en español logra **olvido negativo en `1.2B` (`ΔNLL = -0,0600`)**, **olvido casi cero en `Qwen-0.5B` (`+0,0008`)**, y **`100 %` de lógica y aritmética** en `350M` y `1.2B` sin sacrificar código (`6/6` en `Qwen-0.5B` y `1.2B`, `4/6` en `350M`).
 
 ---
 

@@ -77,21 +77,19 @@ def train_shared_sae(
                 continue
             u_hat, z, pre = sae(ub)
             err = ub - u_hat
-            loss = err.pow(2).mean() / var_ref
+            loss = err.pow(2).mean()
             if helmholtz:
-                # Dimensionless Helmholtz Free Energy (Hinton & Zemel 1993): both energy & entropy in [0, 1].
-                lp = F.log_softmax(((ub - sae.b_dec) @ sae.W_enc + sae.b_enc) / 0.15, dim=-1)
-                pr = lp.exp()
-                h_tok_n = -(pr * lp).sum(-1).mean() / log_m
-                pb = pr.mean(0).clamp(min=1e-12)
+                # Dimensionless Helmholtz Population Free Energy scaled by var_ref (preserves exact MSE Adam conditioning).
+                lp = F.log_softmax(((ub - sae.b_dec) @ sae.W_enc + sae.b_enc) / 0.25, dim=-1)
+                pb = lp.exp().mean(0).clamp(min=1e-12)
                 h_pop_n = -(pb * pb.log()).sum() / log_m
-                t_pop = 0.05 * cool * max(0.0, 1.0 - float(h_pop_n.detach()))
-                loss = loss - t_pop * h_pop_n + (0.005 * (1.0 - 0.5 * cool)) * h_tok_n
+                t_pop = 0.02 * cool * max(0.0, 1.0 - float(h_pop_n.detach()))
+                loss = loss - (t_pop * var_ref) * h_pop_n
             seen |= (z > 0).any(0)
             dead = ~seen
             if dead.any():
                 av, ai = torch.topk(pre.masked_fill(~dead, 0.0), k=min(k_aux, int(dead.sum().item())), dim=-1)
-                loss = loss + ((err.detach() - torch.zeros_like(pre).scatter_(-1, ai, av) @ sae.W_dec).pow(2).mean() / var_ref) / 32.0
+                loss = loss + (err.detach() - torch.zeros_like(pre).scatter_(-1, ai, av) @ sae.W_dec).pow(2).mean() / 32.0
             opt.zero_grad(); loss.backward()
             if sae.W_dec.grad is not None:
                 sae.W_dec.grad.sub_((sae.W_dec.grad * sae.W_dec.data).sum(-1, keepdim=True) * sae.W_dec.data)

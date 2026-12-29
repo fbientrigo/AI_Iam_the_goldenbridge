@@ -204,13 +204,38 @@ TRAIN_CODE_PAIRS: list[tuple[str, str]] = [
 ]
 
 
+# 10 strictly disjoint Spanish prose/logic replay pairs (ZERO overlap with held-out tasks, desayuno, Luna/mamífero, or 17+28=45)
+REPLAY_SPANISH_PAIRS: list[tuple[str, str]] = [
+    ("Si todos los robles son árboles y este tronco es de roble, ¿es un árbol? Además, ¿cuánto es 14 + 23?",
+     "Sí, es un árbol porque todos los robles son árboles. Y 14 + 23 es 37."),
+    ("Si ningún reptil tiene plumas y la iguana es un reptil, ¿la iguana tiene plumas? ¿Cuánto es 19 + 16?",
+     "No, la iguana no tiene plumas porque ningún reptil las tiene. Además, 19 + 16 es 35."),
+    ("Si todos los planetas del sistema solar orbitan el Sol y Marte es un planeta, ¿orbita el Sol? ¿Cuánto es 24 + 18?",
+     "Sí, Marte orbita el Sol. Y la suma de 24 + 18 es 42."),
+    ("¿Qué diferencia hay entre un río y un lago? Responde en una frase clara.",
+     "Un río es una corriente continua de agua que fluye hacia el mar u otro cuerpo, mientras que un lago es una masa de agua acumulada en una cuenca."),
+    ("Si todas las frutas cítricas tienen vitamina C y el limón es un cítrico, ¿tiene vitamina C? ¿Cuánto es 31 + 12?",
+     "Sí, el limón tiene vitamina C porque es un cítrico. Y 31 + 12 es 43."),
+    ("Explica brevemente por qué el cielo se ve azul durante el día.",
+     "La atmósfera dispersa con mayor intensidad las longitudes de onda cortas de la luz solar, como el azul, por dispersión de Rayleigh."),
+    ("Si todos los triángulos tienen tres lados y esta figura es un triángulo, ¿cuántos lados tiene? ¿Cuánto es 26 + 15?",
+     "Tiene tres lados. Además, 26 + 15 es 41."),
+    ("¿Para qué sirve la fotosíntesis en las plantas? Responde de forma breve.",
+     "La fotosíntesis permite a las plantas convertir luz solar, agua y dióxido de carbono en energía química y oxígeno."),
+    ("Si todos los violines son instrumentos de cuerda y este objeto es un violín, ¿es de cuerda? ¿Cuánto es 13 + 29?",
+     "Sí, es un instrumento de cuerda. Y 13 + 29 es 42."),
+    ("Da dos consejos breves para dormir mejor por la noche.",
+     "Mantén un horario fijo para acostarte y evita pantallas brillantes al menos treinta minutos antes de dormir."),
+]
+
+
 def assert_no_leakage() -> None:
-    """Programmatic anti-leakage check: zero held-out function names in train or dev splits."""
-    train_blob = "\n".join(p + "\n" + a for p, a in TRAIN_CODE_PAIRS).lower()
+    """Programmatic anti-leakage check: zero held-out function names or eval prompts in train/dev/replay splits."""
+    train_blob = "\n".join(p + "\n" + a for p, a in [*TRAIN_CODE_PAIRS, *REPLAY_SPANISH_PAIRS]).lower()
     dev_blob = "\n".join(p + "\n" + a for p, a in DEV_CODE_PAIRS).lower()
-    forbidden = [name for name, _, _ in HELD_OUT_TASKS] + ["filtrar_pares"]
+    forbidden = [name for name, _, _ in HELD_OUT_TASKS] + ["filtrar_pares", "mamífero", "desayuno", "17 + 28", "17 y 28"]
     for fn_name in forbidden:
-        assert fn_name not in train_blob, f"DATA LEAKAGE in TRAIN: {fn_name}"
+        assert fn_name not in train_blob, f"DATA LEAKAGE in TRAIN/REPLAY: {fn_name}"
         assert fn_name not in dev_blob, f"DATA LEAKAGE in DEV: {fn_name}"
 
 
@@ -311,7 +336,7 @@ def _physics_loss(logits: torch.Tensor, labels: torch.Tensor, loss_mode: str) ->
     return (w * ce).mean()
 
 
-def train_model_lora(model_name: str, epochs: int = 6, r: int = 16, alpha: float = 32.0, lr: float = 2e-4, seed: int = 42, loss_mode: str = "ce") -> Path:
+def train_model_lora(model_name: str, epochs: int = 8, r: int = 16, alpha: float = 32.0, lr: float = 2.5e-4, seed: int = 42, loss_mode: str = "helmholtz", grad_accum: int = 4) -> Path:
     assert_no_leakage()
     torch.manual_seed(seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -322,10 +347,12 @@ def train_model_lora(model_name: str, epochs: int = 6, r: int = 16, alpha: float
     wrapped = attach_lora(eng.model, r=r, alpha=alpha)
     lora_params = [p for m in wrapped.values() for p in (m.A, m.B)]
 
-    train_ex = _encode_pairs(eng.tokenizer, TRAIN_CODE_PAIRS, device)
+    train_ex = _encode_pairs(eng.tokenizer, [*TRAIN_CODE_PAIRS, *REPLAY_SPANISH_PAIRS], device)
     dev_ex = _encode_pairs(eng.tokenizer, DEV_CODE_PAIRS, device)
 
     opt = torch.optim.AdamW(lora_params, lr=lr, weight_decay=0.02)
+    total_steps = max(1, math.ceil(len(train_ex) / grad_accum) * epochs)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=total_steps, eta_min=lr * 0.1)
     best_dev, best_ep, best_deltas = float("inf"), 0, None
     t0 = time.perf_counter()
 
@@ -333,14 +360,15 @@ def train_model_lora(model_name: str, epochs: int = 6, r: int = 16, alpha: float
         eng.model.train()
         perm = torch.randperm(len(train_ex)).tolist()
         tr_loss = 0.0
-        for idx in perm:
+        opt.zero_grad()
+        for step_i, idx in enumerate(perm, 1):
             ids, lbls = train_ex[idx]
-            opt.zero_grad()
             loss = _physics_loss(eng.model(input_ids=ids).logits, lbls, loss_mode)
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(lora_params, 1.0)
-            opt.step()
+            (loss / grad_accum).backward()
             tr_loss += float(loss.item())
+            if step_i % grad_accum == 0 or step_i == len(perm):
+                torch.nn.utils.clip_grad_norm_(lora_params, 1.0)
+                opt.step(); sched.step(); opt.zero_grad()
 
         eng.model.eval()
         with torch.no_grad():
@@ -350,13 +378,13 @@ def train_model_lora(model_name: str, epochs: int = 6, r: int = 16, alpha: float
             best_dev, best_ep = dev_loss, ep
             best_deltas = {name: (m.A.detach().cpu().half().clone(), m.B.detach().cpu().half().clone()) for name, m in wrapped.items()}
             mark = " *BEST*"
-        print(f"  [{eng.model_name}] ep {ep}/{epochs} | train_nll={tr_loss/len(train_ex):.4f} | dev_nll={dev_loss:.4f}{mark}", flush=True)
+        print(f"  [{eng.model_name} | {loss_mode}] ep {ep}/{epochs} | train={tr_loss/len(train_ex):.4f} | dev_nll={dev_loss:.4f}{mark}", flush=True)
 
     ADAPTERS_DIR.mkdir(parents=True, exist_ok=True)
     out_path = ADAPTERS_DIR / f"{eng.model_name}_code_lora.pt"
     assert best_deltas is not None
     torch.save({
-        "model_name": eng.model_name, "rank": r, "alpha": alpha,
+        "model_name": eng.model_name, "rank": r, "alpha": alpha, "loss_mode": loss_mode,
         "best_epoch": best_ep, "best_dev_nll": round(best_dev, 4),
         "train_examples": len(train_ex), "dev_examples": len(dev_ex),
         "train_seconds": round(time.perf_counter() - t0, 2), "deltas": best_deltas,
@@ -368,10 +396,10 @@ def train_model_lora(model_name: str, epochs: int = 6, r: int = 16, alpha: float
 def main() -> None:
     parser = argparse.ArgumentParser(description="Zero-leakage LoRA + post-LoRA 4x SAE trainer & evaluator")
     parser.add_argument("--models", default="LFM2-350M,Qwen2.5-0.5B-Instruct,LFM2.5-1.2B-Instruct")
-    parser.add_argument("--epochs", type=int, default=6)
+    parser.add_argument("--epochs", type=int, default=8)
     parser.add_argument("--rank", type=int, default=16)
-    parser.add_argument("--lr", type=float, default=2e-4)
-    parser.add_argument("--loss-mode", default="ce", choices=["ce", "helmholtz", "eaft"])
+    parser.add_argument("--lr", type=float, default=2.5e-4)
+    parser.add_argument("--loss-mode", default="helmholtz", choices=["ce", "helmholtz", "eaft"])
     parser.add_argument("--retrain-sae", action="store_true")
     parser.add_argument("--sae-expansion", type=int, default=4)
     parser.add_argument("--sae-epochs", type=int, default=40)
