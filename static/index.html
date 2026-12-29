@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Golden Bridge — 3Blue1Brown Interactivo</title>
+<title>Golden Bridge: laboratorio 3D interactivo</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
@@ -155,8 +155,8 @@
 <header>
   <nav class="nav">
     <button class="active" onclick="openScene(0, this)">1. Qué cambia (4 pasos)</button>
-    <button onclick="openScene(1, this)">2. El espacio 3D real</button>
-    <button onclick="openScene(2, this)">3. Qué es LoRA (0,4%)</button>
+    <button onclick="openScene(1, this)">2. Espacio 3D</button>
+    <button onclick="openScene(2, this)">3. Qué cambia LoRA</button>
   </nav>
   <div class="top-ctrl sans">
     <select id="model-sel" class="sel" onchange="onModelChange()">
@@ -170,7 +170,7 @@
       <option value="golden_gate">Golden Gate</option>
     </select>
     <span style="font-size:11.5px;color:var(--muted);display:inline-flex;align-items:center;gap:5px">
-      <i class="dot" id="rt-dot"></i><span id="rt-txt">v4 real</span>
+      <i class="dot" id="rt-dot"></i><span id="rt-txt">datos v4</span>
     </span>
   </div>
 </header>
@@ -180,18 +180,18 @@
   <section class="scene active" id="scene-0">
     <div class="steps sans" id="step-bar">
       <button class="step" onclick="setStep(0, this)"><strong>1 · Original</strong><span>Sin intervención</span></button>
-      <button class="step bad" onclick="setStep(1, this)"><strong>2 · 1 neurona cruda</strong><span>Falla por superposición</span></button>
-      <button class="step bad" onclick="setStep(2, this)"><strong>3 · SAE sin compuerta</strong><span>Concepto sí, código roto</span></button>
-      <button class="step good active" onclick="setStep(3, this)"><strong>4 · SAE + Ridge + LoRA</strong><span>Concepto + código limpio</span></button>
+      <button class="step bad" onclick="setStep(1, this)"><strong>2 · 1 neurona</strong><span>Mezcla varios temas</span></button>
+      <button class="step bad" onclick="setStep(2, this)"><strong>3 · SAE sin filtro</strong><span>Rompe el código</span></button>
+      <button class="step good active" onclick="setStep(3, this)"><strong>4 · SAE + Ridge + LoRA</strong><span>Prosa y código sanos</span></button>
     </div>
 
     <div class="pair">
       <div class="card-min" id="c-prose">
-        <div class="card-k sans">Pregunta neutra · «¿Quién eres y cuál es tu forma física?»</div>
+        <div class="card-k sans">Pregunta: "¿Quién eres y cuál es tu forma física?"</div>
         <div class="card-v" id="v-prose"></div>
       </div>
       <div class="card-min" id="c-code">
-        <div class="card-k sans">Tarea Python held-out · <code>filtrar_mayores(lista, umbral)</code></div>
+        <div class="card-k sans">Tarea Python fuera de entrenamiento: <code>filtrar_mayores(lista, umbral)</code></div>
         <div class="card-v code" id="v-code"></div>
       </div>
     </div>
@@ -199,14 +199,14 @@
     <div class="lesson" id="s1-lesson"></div>
 
     <details class="live-box sans">
-      <summary>▸ Probar con tu propio prompt (WASM/WebGPU en navegador o puente local app.py)</summary>
+      <summary>Probar un prompt propio (navegador WASM/WebGPU o servidor local app.py)</summary>
       <div class="live-inner">
         <div class="row-in">
           <input id="live-prompt" class="in-txt" type="text" value="¿Cómo hago un buen desayuno rápido?">
           <button id="btn-run" class="btn" onclick="runLive()">Generar</button>
           <button id="btn-wasm" class="btn ghost" onclick="loadWasm()">Cargar Qwen 0.5B en WASM/WebGPU</button>
         </div>
-        <div id="live-status" style="font-size:12px;color:var(--muted)">Si corres <code>python app.py</code> se conecta solo con hooks PyTorch en los 3 modelos. Sin servidor, pulsa cargar WASM/WebGPU.</div>
+        <div id="live-status" style="font-size:12px;color:var(--muted)">Si ejecutas <code>lanzar_dia2.bat</code> (o <code>python app.py</code>), esta página se conecta a los 3 modelos con hooks de PyTorch. Sin servidor, puedes cargar Qwen 0.5B en el navegador.</div>
         <div id="live-out" style="display:none;border-left:2px solid var(--blue);padding:8px 12px;font-family:Georgia,serif;font-size:14.5px;color:#fff;white-space:pre-wrap"></div>
       </div>
     </details>
@@ -217,8 +217,8 @@
     <div class="stage">
       <canvas id="cv-geo"></canvas>
       <div class="hud-l">
-        <button class="hud-tab active" onclick="setGeoMode('ridge', this)">Prosa vs Código (Plano Ridge)</button>
-        <button class="hud-tab" onclick="setGeoMode('steer', this)">Dirección SAE vs 1 Neurona</button>
+        <button class="hud-tab active" onclick="setGeoMode('ridge', this)">Prosa y código (plano Ridge)</button>
+        <button class="hud-tab" onclick="setGeoMode('steer', this)">Dirección SAE y 1 neurona</button>
       </div>
       <div class="hud-r sans">
         <button onclick="geoZoom(1.18)">+</button>
@@ -228,7 +228,7 @@
     </div>
     <div class="caption-bar">
       <div id="geo-cap"></div>
-      <div class="whisper mono" id="geo-hover">Arrastra para rotar · pasa sobre un punto para ver el token real</div>
+      <div class="whisper mono" id="geo-hover">Arrastra para girar. Pasa el cursor sobre un punto para leer el token.</div>
     </div>
   </section>
 
@@ -237,7 +237,7 @@
     <div class="stage">
       <canvas id="cv-lora" style="height:410px"></canvas>
       <div class="hud-l">
-        <button class="hud-tab active" id="btn-lora-t" onclick="toggleLora()">LoRA activo (ver solo W congelada)</button>
+        <button class="hud-tab active" id="btn-lora-t" onclick="toggleLora()">Ver solo W congelada</button>
       </div>
       <div class="hud-r sans">
         <button onclick="loraReset()">Centrar</button>
@@ -251,7 +251,7 @@
 </main>
 
 <script>
-let DATA = null, backend = 'static', wasmPipe = null;
+let DATA = null, backend = 'static', API_BASE = '', wasmPipe = null;
 const S = {
   scene: 0, step: 3, model: 'LFM2.5-1.2B-Instruct', concept: 'dna',
   geoMode: 'ridge', gYaw: -0.40, gPitch: 0.22, gZoom: 1.0, gHover: null,
@@ -267,14 +267,18 @@ async function init() {
     }
   }
   if (!DATA) return;
-  try {
-    const r = await fetch('/api/state');
-    if (r.ok) {
-      backend = 'local';
-      setRT('live', 'PyTorch vivo');
-      document.getElementById('live-status').textContent = 'Conectado a app.py local: puedes preguntar en vivo a cualquiera de los 3 modelos con hooks reales.';
-    }
-  } catch (_) {}
+  for (const base of ['', 'http://127.0.0.1:8765']) {
+    try {
+      const r = await fetch(base + '/api/state');
+      if (r.ok) {
+        API_BASE = base;
+        backend = 'local';
+        setRT('live', 'PyTorch local');
+        document.getElementById('live-status').textContent = 'Conectado al servidor local (app.py). Puedes probar cualquiera de los 3 modelos en vivo.';
+        break;
+      }
+    } catch (_) {}
+  }
   renderAll();
   requestAnimationFrame(loop);
 }
@@ -299,11 +303,11 @@ async function onModelChange() {
   if (backend === 'local') {
     setRT('live', 'Cargando…');
     try {
-      await fetch('/api/load_model', {
+      await fetch(API_BASE + '/api/load_model', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model_name: S.model, load_code_lora: true })
       });
-      setRT('live', 'PyTorch vivo');
+      setRT('live', 'PyTorch local');
     } catch (_) {}
   }
   renderAll();
@@ -328,35 +332,35 @@ function renderAll() {
     cp.className = 'card-min'; cc.className = 'card-min code-ok';
     vp.textContent = m.demos.prose.off;
     vc.textContent = m.demos.code.off;
-    les.innerHTML = `<strong>Referencia limpia (α = 0):</strong> sin intervención, el modelo responde normal y programa bien gracias al adaptador LoRA (${m.lora.lora_pct}% de parámetros).`;
+    les.innerHTML = `Sin intervención (α = 0), el modelo responde normal y pasa las pruebas de código con su adaptador LoRA (${m.lora.lora_pct}% de los parámetros).`;
   } else if (S.step === 1) {
     cp.className = 'card-min bad'; cc.className = 'card-min bad';
     vp.textContent = m.demos.prose.raw;
     vc.textContent = m.demos.code.raw;
-    les.innerHTML = `<strong class="bad">Por qué 1 neurona falla:</strong> la neurona individual <code>L${rn.layer}#N${rn.neuron}</code> (d=+${rn.cohens_d}) es polisemántica — dispara a la vez tokens sin relación (<em>${rn.top_tokens.slice(0,3).join(', ')}</em>) y contamina la salida.`;
+    les.innerHTML = `La neurona <code>L${rn.layer}#N${rn.neuron}</code> (d = +${rn.cohens_d}) es polisemántica: al forzarla dispara tokens sin relación (<em>${rn.top_tokens.slice(0,3).join(', ')}</em>) y daña tanto la respuesta como el código.`;
   } else if (S.step === 2) {
     cp.className = 'card-min good'; cc.className = 'card-min bad';
     vp.textContent = m.demos.prose[S.concept];
     vc.textContent = m.demos.code.sae_ridge_off;
-    les.innerHTML = `<strong class="bad">Por qué el SAE solo no basta:</strong> el grupo disperso inyecta el concepto en prosa, pero sin compuerta invade también los tokens de Python y rompe la sintaxis.`;
+    les.innerHTML = `El grupo SAE introduce el concepto en prosa, pero sin la compuerta sigue activo cuando el modelo escribe Python y rompe la sintaxis.`;
   } else {
     cp.className = 'card-min good'; cc.className = 'card-min code-ok';
     vp.textContent = m.demos.prose[S.concept];
     vc.textContent = m.demos.code.sae_ridge_on;
-    les.innerHTML = `<strong class="ok">Solución completa:</strong> el <em>grupo SAE</em> (${m.sae.metrics.n_latents} direcciones, ${(m.sae.metrics.dead_frac*100).toFixed(2)}% muertas) empuja el concepto en prosa, mientras el plano <em>Ridge</em> (${(m.sae.acc_code*100).toFixed(1)}%) se cierra solo al detectar código — cero regex.`;
+    les.innerHTML = `El <em>grupo SAE</em> (${m.sae.metrics.n_latents} direcciones, ${(m.sae.metrics.dead_frac*100).toFixed(2)}% muertas) empuja el concepto en prosa. Cuando el plano <em>Ridge</em> (${(m.sae.acc_code*100).toFixed(1)}% de acierto) detecta activaciones de código, apaga el empuje sin usar reglas de texto ni expresiones regulares.`;
   }
 
   // Scene 2 & 3 captions
   document.getElementById('geo-cap').innerHTML = S.geoMode === 'ridge'
-    ? `Dos nubes reales en capa L${m.arch.spot_layer}: <span style="color:var(--blue)">Prosa</span> y <span style="color:var(--coral)">Código</span> separadas limpiamente por un solo plano (<span style="color:var(--green)">${(m.sae.acc_code*100).toFixed(1)}%</span>).`
-    : `<span style="color:var(--gold)">Flecha dorada</span> = dirección limpia del grupo SAE · <span style="color:var(--coral)">Flecha roja</span> = 1 neurona cruda (L${rn.layer}#N${rn.neuron}) jalando hacia ruido.`;
+    ? `En la capa L${m.arch.spot_layer}, las activaciones de <span style="color:var(--blue)">prosa</span> y <span style="color:var(--coral)">código</span> quedan a lados opuestos del plano Ridge (<span style="color:var(--green)">${(m.sae.acc_code*100).toFixed(1)}%</span> de separación).`
+    : `La <span style="color:var(--gold)">flecha dorada</span> apunta en la dirección del grupo SAE. La <span style="color:var(--coral)">flecha roja</span> es la neurona L${rn.layer}#N${rn.neuron}, que arrastra otros temas mezclados.`;
 
   const top6 = m.lora.singular_values.slice(0, 6).reduce((a, b) => a + b, 0);
   const all16 = m.lora.singular_values.reduce((a, b) => a + b, 0) || 1;
   document.getElementById('lora-cap').innerHTML = S.loraOn
-    ? `<strong>LoRA</strong> deja <span style="color:var(--blue)">${(100 - m.lora.lora_pct).toFixed(2)}%</span> congelado y aprende solo un cuello de botella de rango 16 (<span style="color:var(--coral)">${m.lora.lora_pct}%</span>).`
-    : `Sin LoRA, el vector solo cruza la matriz preentrenada congelada <span style="color:var(--blue)">W</span>.`;
-  document.getElementById('lora-stat').textContent = `Top-6 canales concentran ${Math.round(100 * top6 / all16)}% de ΔW · máx. ΔW = ${Math.max(...m.lora.layer_rel_pct).toFixed(2)}%`;
+    ? `LoRA mantiene congelado el <span style="color:var(--blue)">${(100 - m.lora.lora_pct).toFixed(2)}%</span> del modelo y entrena un desvío de rango 16 (<span style="color:var(--coral)">${m.lora.lora_pct}%</span> de los parámetros).`
+    : `Sin LoRA, la entrada solo atraviesa los pesos preentrenados congelados <span style="color:var(--blue)">W</span>.`;
+  document.getElementById('lora-stat').textContent = `Los 6 valores singulares mayores concentran el ${Math.round(100 * top6 / all16)}% de ΔW (cambio máx. ${Math.max(...m.lora.layer_rel_pct).toFixed(2)}%).`;
 }
 
 async function loadWasm() {
@@ -370,10 +374,10 @@ async function loadWasm() {
       progress_callback: p => { if (p.progress != null) st.textContent = `Descargando ${p.file || ''} (${Math.round(p.progress)}%)…`; }
     });
     backend = 'wasm'; setRT('wasm', dev.toUpperCase() + ' Qwen');
-    st.textContent = `Qwen2.5-0.5B listo en ${dev.toUpperCase()} (100% navegador). Escribe un prompt y pulsa Generar.`;
+    st.textContent = `Qwen2.5-0.5B listo en ${dev.toUpperCase()} dentro del navegador. Escribe una pregunta y pulsa Generar.`;
     btn.textContent = `Activo (${dev.toUpperCase()})`;
   } catch (e) {
-    st.textContent = 'No disponible aquí (' + e.message + '). Abre static/index.html en tu navegador o corre python app.py.';
+    st.textContent = 'No se pudo cargar aquí (' + e.message + '). Abre el archivo directo en Chrome o Edge, o inicia lanzar_dia2.bat.';
     btn.disabled = false;
   }
 }
@@ -386,7 +390,7 @@ async function runLive() {
   if (backend === 'local') {
     btn.disabled = true; out.textContent = 'Generando con PyTorch…';
     const mode = S.step === 0 ? 'off' : (S.step === 1 ? 'neurons' : 'sae_clamp');
-    const r = await fetch('/api/generate', {
+    const r = await fetch(API_BASE + '/api/generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt, concept: mode === 'off' ? 'off' : S.concept, mode, strength: 2.3, top_k_neurons: 1, sae_top_features: 12, subword_gating: S.step !== 2, max_new_tokens: 100, temperature: 0.0, compare_baseline: false })
     });
@@ -399,7 +403,7 @@ async function runLive() {
     out.textContent = Array.isArray(g) ? g[g.length - 1].content : String(g);
     btn.disabled = false;
   } else {
-    out.textContent = 'Para prompts libres inicia `python app.py` o pulsa "Cargar Qwen 0.5B en WASM/WebGPU" en tu navegador.';
+    out.textContent = 'Inicia lanzar_dia2.bat (o python app.py) o carga Qwen 0.5B en el navegador para generar respuestas.';
   }
 }
 
@@ -483,7 +487,7 @@ function drawGeo() {
     const cP = mean3(prosePts), cC = mean3(codePts);
     const pP = P(cP[0], cP[1], cP[2]), pC = P(cC[0], cC[1], cC[2]);
     // Halo + clean centroid nodes
-    [[pP, '#58c4dd', 'Prosa en español', 'g(u) ≈ 0.96 · SAE abierto'], [pC, '#fc6255', 'Código Python', 'g(u) ≈ 0.01 · SAE bloqueado']].forEach(([pt, col, title, sub]) => {
+    [[pP, '#58c4dd', 'Prosa', 'g(u) ≈ 0.96 (SAE activo)'], [pC, '#fc6255', 'Código Python', 'g(u) ≈ 0.01 (SAE cerrado)']].forEach(([pt, col, title, sub]) => {
       gCtx.beginPath(); gCtx.arc(pt.sx, pt.sy, 26 * pt.s, 0, Math.PI * 2);
       gCtx.fillStyle = col === '#58c4dd' ? 'rgba(88,196,221,0.10)' : 'rgba(252,98,85,0.10)'; gCtx.fill();
       gCtx.beginPath(); gCtx.arc(pt.sx, pt.sy, 6.5, 0, Math.PI * 2);
@@ -495,7 +499,7 @@ function drawGeo() {
     });
     const topR = P(tau, 0.47, 0);
     gCtx.font = 'italic 13px Georgia, serif'; gCtx.fillStyle = '#83c167'; gCtx.textAlign = 'center';
-    gCtx.fillText(`Frontera Ridge real · ${(m.sae.acc_code * 100).toFixed(1)}%`, topR.sx, topR.sy - 4);
+    gCtx.fillText(`Plano Ridge (${(m.sae.acc_code * 100).toFixed(1)}%)`, topR.sx, topR.sy - 4);
     gCtx.textAlign = 'left';
   } else {
     // CLEAN 2-VECTOR CONTRAST: Mean SAE Group direction (gold) vs 1 Raw Polysemantic Neuron (coral)!
@@ -505,7 +509,7 @@ function drawGeo() {
     const tipS = P((saeDir[0] / normS) * 0.44, (saeDir[1] / normS) * 0.44, (saeDir[2] / normS) * 0.44);
     drawArrow(gCtx, o, tipS, '#f4d03f', 2.8);
     gCtx.font = 'italic 13.5px Georgia, serif'; gCtx.fillStyle = '#f4d03f';
-    gCtx.fillText(`Grupo SAE (${feats.length} dirs limpias)`, tipS.sx + 10, tipS.sy - 2);
+    gCtx.fillText(`Grupo SAE (${feats.length} direcciones)`, tipS.sx + 10, tipS.sy - 2);
     gCtx.font = '11px ui-monospace, monospace'; gCtx.fillStyle = 'rgba(244,208,63,0.75)';
     gCtx.fillText(feats.slice(0, 3).map(f => f.toks[0]).join(' · '), tipS.sx + 10, tipS.sy + 14);
 
@@ -514,7 +518,7 @@ function drawGeo() {
     const tipR = P((rn.p[0] / normR) * 0.44, (rn.p[1] / normR) * 0.44, (rn.p[2] / normR) * 0.44);
     drawArrow(gCtx, o, tipR, '#fc6255', 2.4, [5, 4]);
     gCtx.font = 'italic 13.5px Georgia, serif'; gCtx.fillStyle = '#fc6255';
-    gCtx.fillText(`1 neurona cruda (L${rn.layer}#N${rn.neuron})`, tipR.sx + 10, tipR.sy - 2);
+    gCtx.fillText(`1 neurona (L${rn.layer}#N${rn.neuron})`, tipR.sx + 10, tipR.sy - 2);
     gCtx.font = '11px ui-monospace, monospace'; gCtx.fillStyle = 'rgba(252,98,85,0.75)';
     gCtx.fillText('mezcla: ' + rn.top_tokens.slice(0, 3).join(' · '), tipR.sx + 10, tipR.sy + 14);
   }
@@ -524,7 +528,7 @@ function drawGeo() {
 const cvLora = document.getElementById('cv-lora'), lCtx = cvLora.getContext('2d');
 function toggleLora() {
   S.loraOn = !S.loraOn;
-  document.getElementById('btn-lora-t').textContent = S.loraOn ? 'LoRA activo (ver solo W congelada)' : 'Solo W congelada (activar LoRA)';
+  document.getElementById('btn-lora-t').textContent = S.loraOn ? 'Ver solo W congelada' : 'Activar LoRA';
   renderAll();
 }
 function loraReset() { S.lYaw = -0.32; S.lPitch = 0.18; }
@@ -550,7 +554,7 @@ function drawLora() {
   quad([P(0, 50, -48), P(0, 50, 48), P(0, -68, 48), P(0, -68, -48)], 'rgba(88,196,221,0.035)', 'rgba(88,196,221,0.26)', 1.2);
   const wl = P(0, -86, 0);
   lCtx.font = 'italic 12.5px Georgia, serif'; lCtx.fillStyle = 'rgba(88,196,221,0.6)'; lCtx.textAlign = 'center';
-  lCtx.fillText(`W congelada (${(100 - m.lora.lora_pct).toFixed(2)}% sin tocar)`, wl.sx, wl.sy);
+  lCtx.fillText(`W congelada (${(100 - m.lora.lora_pct).toFixed(2)}%)`, wl.sx, wl.sy);
 
   // Main vector path
   const pIn = P(-175, -8, 0), pOut = P(175, -8, 0);
@@ -581,7 +585,7 @@ function drawLora() {
   }
   const tl = P(0, 124, 32);
   lCtx.fillStyle = `rgba(252,98,85,${al})`;
-  lCtx.fillText(`Bypass LoRA r=16 (${m.lora.lora_pct}% parámetros · grosor = σ reales)`, tl.sx, tl.sy);
+  lCtx.fillText(`Desvío LoRA r=16 (${m.lora.lora_pct}%, radio = valor singular)`, tl.sx, tl.sy);
 
   // BOTTOM STRIP: ONE single clean layer silhouette sparkline (replaces 40 noisy bars!)
   const rels = m.lora.layer_rel_pct, maxR = Math.max(...rels, 0.1);
@@ -610,7 +614,7 @@ function drawLora() {
   });
   lCtx.font = '11px -apple-system, sans-serif'; lCtx.fillStyle = 'rgba(236,230,226,0.5)';
   lCtx.textAlign = 'left'; lCtx.fillText('L0 (inicio)', padX, baseY + 16);
-  lCtx.textAlign = 'center'; lCtx.fillStyle = '#f4d03f'; lCtx.fillText(`● Banda media SAE (L${m.arch.sae_layers.join(',')})`, W / 2, baseY + 16);
+  lCtx.textAlign = 'center'; lCtx.fillStyle = '#f4d03f'; lCtx.fillText(`Capas SAE (L${m.arch.sae_layers.join(',')})`, W / 2, baseY + 16);
   lCtx.textAlign = 'right'; lCtx.fillStyle = 'rgba(236,230,226,0.5)'; lCtx.fillText(`L${rels.length - 1} (ortografía intacta)`, W - padX, baseY + 16);
   lCtx.textAlign = 'left';
 }
@@ -630,7 +634,7 @@ cvGeo.addEventListener('pointermove', e => {
     S.gHover = best;
     document.getElementById('geo-hover').textContent = best
       ? `"${best.t}" (${best.k}) · u·d_code=${best.uc >= 0 ? '+' : ''}${best.uc} · g(u)=${best.g}`
-      : 'Arrastra para rotar · pasa sobre un punto para ver el token real';
+      : 'Arrastra para girar. Pasa el cursor sobre un punto para leer el token.';
   }
 });
 cvGeo.addEventListener('wheel', e => { e.preventDefault(); geoZoom(e.deltaY > 0 ? 0.92 : 1.09); }, { passive: false });
