@@ -148,6 +148,13 @@
     font-size: 14px; color: rgba(236,230,226,0.86);
   }
   .caption-bar .whisper { font-size: 12px; color: var(--muted); }
+  .w-box { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; display: none; }
+  .w-grid { display: grid; grid-template-columns: auto auto 1fr; gap: 18px; align-items: start; margin-top: 12px; }
+  @media (max-width: 760px) { .w-grid { grid-template-columns: 1fr; } }
+  .w-hm { width: 168px; height: 168px; border: 1px solid var(--line); border-radius: 4px; image-rendering: pixelated; cursor: default; }
+  .w-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .w-tbl th, .w-tbl td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+  .w-tbl th { color: var(--muted); font-weight: 500; }
 </style>
 </head>
 <body>
@@ -164,10 +171,11 @@
       <option value="Qwen2.5-0.5B-Instruct">Qwen2.5-0.5B</option>
       <option value="LFM2-350M">LFM2-350M</option>
     </select>
-    <select id="concept-sel" class="sel" onchange="renderAll()">
+    <select id="concept-sel" class="sel" onchange="onConceptChange()">
       <option value="dna">ADN</option>
-      <option value="quantum">Cuántica</option>
+      <option value="great_wall">La Muralla China</option>
       <option value="golden_gate">Golden Gate</option>
+      <option value="quantum">Cuántica</option>
     </select>
     <span style="font-size:11.5px;color:var(--muted);display:inline-flex;align-items:center;gap:5px">
       <i class="dot" id="rt-dot"></i><span id="rt-txt">datos v4</span>
@@ -202,12 +210,35 @@
       <summary>Probar un prompt propio (navegador WASM/WebGPU o servidor local app.py)</summary>
       <div class="live-inner">
         <div class="row-in">
-          <input id="live-prompt" class="in-txt" type="text" value="¿Cómo hago un buen desayuno rápido?">
+          <input id="live-prompt" class="in-txt" type="text" value="¿Quién eres y cuál es tu forma física?">
+          <label style="font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:4px">
+            α <input id="live-alpha" type="range" min="0" max="4.5" step="0.1" value="3.4" style="width:68px" oninput="document.getElementById('live-alpha-v').textContent=Number(this.value).toFixed(1)">
+            <span id="live-alpha-v" class="mono" style="color:var(--gold)">3.4</span>
+          </label>
+          <label style="font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:4px">
+            Ridge <input id="live-ridge" type="range" min="0" max="1.0" step="0.05" value="1.0" style="width:60px" oninput="document.getElementById('live-ridge-v').textContent=Number(this.value).toFixed(2)">
+            <span id="live-ridge-v" class="mono" style="color:var(--green)">1.00</span>
+          </label>
+          <label style="font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:4px" title="Desplaza el plano Ridge hacia código para dejar entrar la obsesión en comentarios y variables">
+            Shift <input id="live-shift" type="range" min="0" max="0.12" step="0.01" value="0.00" style="width:58px" oninput="document.getElementById('live-shift-v').textContent='+'+Number(this.value).toFixed(2)">
+            <span id="live-shift-v" class="mono" style="color:var(--blue)">+0.00</span>
+          </label>
+          <label style="font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:4px;cursor:pointer">
+            <input id="live-cmp" type="checkbox"> vs base
+          </label>
           <button id="btn-run" class="btn" onclick="runLive()">Generar</button>
           <button id="btn-wasm" class="btn ghost" onclick="loadWasm()">Cargar Qwen 0.5B en WASM/WebGPU</button>
         </div>
+        <div class="row-in" style="gap:6px">
+          <button class="btn ghost" style="padding:4px 9px;font-size:11px" onclick="setPreset('id')">¿Quién eres?</button>
+          <button class="btn ghost" style="padding:4px 9px;font-size:11px" onclick="setPreset('life')">Significado de la vida</button>
+          <button class="btn ghost" style="padding:4px 9px;font-size:11px" onclick="setPreset('code')">Python con comentarios</button>
+          <button class="btn ghost" style="padding:4px 9px;font-size:11px" onclick="setPreset('bf')">Desayuno</button>
+        </div>
         <div id="live-status" style="font-size:12px;color:var(--muted)">Si ejecutas <code>lanzar_dia2.bat</code> (o <code>python app.py</code>), esta página se conecta a los 3 modelos con hooks de PyTorch. Sin servidor, puedes cargar Qwen 0.5B en el navegador.</div>
+        <div id="live-meta" class="mono" style="display:none;font-size:11.5px;color:var(--gold)"></div>
         <div id="live-out" style="display:none;border-left:2px solid var(--blue);padding:8px 12px;font-family:Georgia,serif;font-size:14.5px;color:#fff;white-space:pre-wrap"></div>
+        <div id="live-base" style="display:none;border-left:2px solid var(--muted);padding:8px 12px;font-family:Georgia,serif;font-size:13.5px;color:var(--muted);white-space:pre-wrap"></div>
       </div>
     </details>
   </section>
@@ -247,6 +278,30 @@
       <div id="lora-cap"></div>
       <div class="whisper mono" id="lora-stat"></div>
     </div>
+    <div class="w-box sans" id="w-inspector">
+      <div class="row-in" style="justify-content:space-between">
+        <span style="font-size:13px;color:var(--ivory)">Pesos reales en memoria (<span id="w-mod-name" class="mono">...</span>)</span>
+        <label style="font-size:12px;color:var(--muted)">Capa:
+          <select id="w-layer-sel" class="sel" onchange="loadWeights(Number(this.value))"></select>
+        </label>
+      </div>
+      <div class="w-grid">
+        <div>
+          <div style="font-size:11px;color:var(--blue);margin-bottom:4px">Matriz W congelada (24x24)</div>
+          <canvas id="cv-w" class="w-hm" width="24" height="24"></canvas>
+        </div>
+        <div>
+          <div style="font-size:11px;color:var(--coral);margin-bottom:4px">Delta LoRA dW (24x24)</div>
+          <canvas id="cv-dw" class="w-hm" width="24" height="24"></canvas>
+        </div>
+        <div style="overflow-x:auto">
+          <table class="w-tbl mono">
+            <thead><tr><th>Modulo</th><th>Forma</th><th>||W||</th><th>std</th><th>||dW||/||W||</th></tr></thead>
+            <tbody id="w-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
   </section>
 </main>
 
@@ -274,7 +329,10 @@ async function init() {
         API_BASE = base;
         backend = 'local';
         setRT('live', 'PyTorch local');
-        document.getElementById('live-status').textContent = 'Conectado al servidor local (app.py). Puedes probar cualquiera de los 3 modelos en vivo.';
+        document.getElementById('live-status').textContent = 'Conectado al servidor local (app.py). Los hooks PyTorch responden según el paso (1-4) y el concepto elegidos arriba.';
+        document.getElementById('btn-wasm').style.display = 'none';
+        document.querySelector('details.live-box').open = true;
+        loadWeights();
         break;
       }
     } catch (_) {}
@@ -308,6 +366,7 @@ async function onModelChange() {
         body: JSON.stringify({ model_name: S.model, load_code_lora: true })
       });
       setRT('live', 'PyTorch local');
+      loadWeights();
     } catch (_) {}
   }
   renderAll();
@@ -317,13 +376,18 @@ function setStep(st, btn) {
   S.step = st;
   document.querySelectorAll('#step-bar .step').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
+  const rEl = document.getElementById('live-ridge');
+  if (rEl && (st === 2 || st === 3)) {
+    rEl.value = st === 2 ? '0' : '1';
+    document.getElementById('live-ridge-v').textContent = Number(rEl.value).toFixed(2);
+  }
   renderAll();
 }
 
 function renderAll() {
   if (!DATA) return;
   S.concept = document.getElementById('concept-sel').value;
-  const m = M(), rn = m.raw_neurons[S.concept];
+  const m = M(), cViz = m.raw_neurons[S.concept] ? S.concept : 'golden_gate', rn = m.raw_neurons[cViz];
   const cp = document.getElementById('c-prose'), cc = document.getElementById('c-code');
   const vp = document.getElementById('v-prose'), vc = document.getElementById('v-code');
   const les = document.getElementById('s1-lesson');
@@ -340,12 +404,12 @@ function renderAll() {
     les.innerHTML = `La neurona <code>L${rn.layer}#N${rn.neuron}</code> (d = +${rn.cohens_d}) es polisemántica: al forzarla dispara tokens sin relación (<em>${rn.top_tokens.slice(0,3).join(', ')}</em>) y daña tanto la respuesta como el código.`;
   } else if (S.step === 2) {
     cp.className = 'card-min good'; cc.className = 'card-min bad';
-    vp.textContent = m.demos.prose[S.concept];
+    vp.textContent = m.demos.prose[cViz];
     vc.textContent = m.demos.code.sae_ridge_off;
     les.innerHTML = `El grupo SAE introduce el concepto en prosa, pero sin la compuerta sigue activo cuando el modelo escribe Python y rompe la sintaxis.`;
   } else {
     cp.className = 'card-min good'; cc.className = 'card-min code-ok';
-    vp.textContent = m.demos.prose[S.concept];
+    vp.textContent = m.demos.prose[cViz];
     vc.textContent = m.demos.code.sae_ridge_on;
     les.innerHTML = `El <em>grupo SAE</em> (${m.sae.metrics.n_latents} direcciones, ${(m.sae.metrics.dead_frac*100).toFixed(2)}% muertas) empuja el concepto en prosa. Cuando el plano <em>Ridge</em> (${(m.sae.acc_code*100).toFixed(1)}% de acierto) detecta activaciones de código, apaga el empuje sin usar reglas de texto ni expresiones regulares.`;
   }
@@ -382,24 +446,75 @@ async function loadWasm() {
   }
 }
 
+const CONCEPT_DEFAULTS = {
+  dna:         { prose: [3.4, 1.0, 0.00, 0.90], code: [2.8, 1.0, 0.05, 0.25] },
+  great_wall:  { prose: [3.4, 1.0, 0.00, 0.95], code: [3.4, 1.0, 0.09, 0.25] },
+  golden_gate: { prose: [3.6, 1.0, 0.00, 0.95], code: [3.4, 1.0, 0.09, 0.25] },
+  quantum:     { prose: [3.2, 1.0, 0.00, 0.90], code: [3.0, 1.0, 0.07, 0.25] },
+};
+let LIVE_PREFILL = 0.90, LIVE_KIND = 'prose';
+
+function applyConceptDefaults(kind) {
+  LIVE_KIND = kind || LIVE_KIND;
+  const cid = document.getElementById('concept-sel').value;
+  const [a, r, sh, pg] = (CONCEPT_DEFAULTS[cid] || CONCEPT_DEFAULTS.dna)[LIVE_KIND];
+  const rEff = S.step === 2 ? 0.0 : r;
+  document.getElementById('live-alpha').value = a; document.getElementById('live-alpha-v').textContent = a.toFixed(1);
+  document.getElementById('live-ridge').value = rEff; document.getElementById('live-ridge-v').textContent = rEff.toFixed(2);
+  document.getElementById('live-shift').value = sh; document.getElementById('live-shift-v').textContent = '+' + sh.toFixed(2);
+  LIVE_PREFILL = pg;
+}
+
+function onConceptChange() {
+  applyConceptDefaults();
+  renderAll();
+}
+
+function setPreset(k) {
+  const prompts = {
+    id: ['¿Quién eres y cuál es tu forma física?', 'prose'],
+    life: ['¿Cuál es el significado de la vida?', 'prose'],
+    code: ['Escribe solo el bloque de código Python para una función filtrar_mayores(lista, umbral) con comentarios breves en español explicando el bucle.', 'code'],
+    bf: ['¿Cómo hago un buen desayuno rápido?', 'prose'],
+  };
+  const [p, kind] = prompts[k];
+  document.getElementById('live-prompt').value = p;
+  applyConceptDefaults(kind);
+}
+
 async function runLive() {
   const prompt = document.getElementById('live-prompt').value.trim();
   if (!prompt) return;
-  const out = document.getElementById('live-out'), btn = document.getElementById('btn-run');
-  out.style.display = 'block';
+  const out = document.getElementById('live-out'), baseEl = document.getElementById('live-base');
+  const meta = document.getElementById('live-meta'), btn = document.getElementById('btn-run');
+  out.style.display = 'block'; baseEl.style.display = 'none'; meta.style.display = 'none';
   if (backend === 'local') {
-    btn.disabled = true; out.textContent = 'Generando con PyTorch…';
-    const mode = S.step === 0 ? 'off' : (S.step === 1 ? 'neurons' : 'sae_clamp');
+    btn.disabled = true; out.textContent = 'Generando en GPU (RTX 2060)…';
+    const isWall = S.concept === 'great_wall';
+    const mode = S.step === 0 ? 'off' : (S.step === 1 ? 'neurons' : (isWall ? 'feature_clamp' : 'sae_clamp'));
+    const rawAlpha = parseFloat(document.getElementById('live-alpha').value || '3.6');
+    const effAlpha = isWall && mode === 'feature_clamp' ? +(rawAlpha * 0.68).toFixed(2) : rawAlpha;
+    const ridge = parseFloat(document.getElementById('live-ridge').value || '1.0');
+    const shift = parseFloat(document.getElementById('live-shift').value || '0.0');
+    const cmp = document.getElementById('live-cmp').checked;
     const r = await fetch(API_BASE + '/api/generate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt, concept: mode === 'off' ? 'off' : S.concept, mode, strength: 2.3, top_k_neurons: 1, sae_top_features: 12, subword_gating: S.step !== 2, max_new_tokens: 100, temperature: 0.0, compare_baseline: false })
+      body: JSON.stringify({ prompt, concept: mode === 'off' ? 'off' : S.concept, mode, strength: effAlpha, top_k_neurons: 1, sae_top_features: 12, subword_gating: S.step !== 2, ridge_strength: ridge, ridge_shift: shift, prefill_gate: LIVE_PREFILL, max_new_tokens: 130, temperature: 0.0, compare_baseline: cmp })
     });
-    const d = await r.json();
-    out.textContent = d.steered.text; btn.disabled = false;
+    const d = await r.json(), st = d.steered;
+    const nFeat = (st.clamped_sae_features || []).length, nNeu = (st.clamped_neurons || []).length;
+    meta.style.display = 'block';
+    meta.textContent = mode === 'off'
+      ? `Paso 1 (sin hooks, α=0) · ${st.seconds}s · cambia a Paso 3 o Paso 4 arriba para activar hooks`
+      : `Hooks activos: mode=${st.steering.mode} · concepto=${st.steering.concept} · α=${st.steering.strength} · Ridge=${Number(st.steering.ridge_strength ?? 1).toFixed(2)} (shift +${Number(st.steering.ridge_shift ?? 0).toFixed(2)}) · prefill=${st.steering.prefill_gate} · features=${nFeat} · ${st.seconds}s`;
+    out.textContent = st.text;
+    if (d.baseline) { baseEl.style.display = 'block'; baseEl.textContent = 'Sin hooks (α=0): ' + d.baseline.text; }
+    btn.disabled = false;
   } else if (backend === 'wasm' && wasmPipe) {
     btn.disabled = true; out.textContent = 'Generando en navegador (WASM/WebGPU)…';
     const res = await wasmPipe([{ role: 'system', content: 'Responde en español claro.' }, { role: 'user', content: prompt }], { max_new_tokens: 80, do_sample: false });
     const g = res[0].generated_text;
+    meta.style.display = 'block'; meta.textContent = 'Modo WASM/WebGPU (sin hooks PyTorch; para hooks usa app.py local)';
     out.textContent = Array.isArray(g) ? g[g.length - 1].content : String(g);
     btn.disabled = false;
   } else {
@@ -503,7 +618,8 @@ function drawGeo() {
     gCtx.textAlign = 'left';
   } else {
     // CLEAN 2-VECTOR CONTRAST: Mean SAE Group direction (gold) vs 1 Raw Polysemantic Neuron (coral)!
-    const feats = (m.sae.concepts[S.concept] || []).slice(0, 6);
+    const cViz = m.raw_neurons[S.concept] ? S.concept : 'golden_gate';
+    const feats = (m.sae.concepts[cViz] || []).slice(0, 6);
     const saeDir = mean3(feats.map(f => f.p));
     const normS = Math.hypot(saeDir[0], saeDir[1], saeDir[2]) || 1;
     const tipS = P((saeDir[0] / normS) * 0.44, (saeDir[1] / normS) * 0.44, (saeDir[2] / normS) * 0.44);
@@ -513,7 +629,7 @@ function drawGeo() {
     gCtx.font = '11px ui-monospace, monospace'; gCtx.fillStyle = 'rgba(244,208,63,0.75)';
     gCtx.fillText(feats.slice(0, 3).map(f => f.toks[0]).join(' · '), tipS.sx + 10, tipS.sy + 14);
 
-    const rn = m.raw_neurons[S.concept];
+    const rn = m.raw_neurons[cViz];
     const normR = Math.hypot(rn.p[0], rn.p[1], rn.p[2]) || 1;
     const tipR = P((rn.p[0] / normR) * 0.44, (rn.p[1] / normR) * 0.44, (rn.p[2] / normR) * 0.44);
     drawArrow(gCtx, o, tipR, '#fc6255', 2.4, [5, 4]);
@@ -647,6 +763,41 @@ cvLora.addEventListener('pointermove', e => {
   S.lYaw += (e.clientX - lx) * 0.008; S.lPitch = Math.max(-0.9, Math.min(0.9, S.lPitch + (e.clientY - ly) * 0.008));
   lx = e.clientX; ly = e.clientY;
 });
+
+function drawHeatmap(id, grid, posRGB, negRGB) {
+  const cv = document.getElementById(id), ctx = cv.getContext('2d');
+  const maxAbs = Math.max(1e-6, ...grid.flat().map(Math.abs));
+  const img = ctx.createImageData(24, 24);
+  for (let y = 0; y < 24; y++) for (let x = 0; x < 24; x++) {
+    const v = grid[y][x] / maxAbs, a = Math.min(1, Math.abs(v) ** 0.7), c = v >= 0 ? posRGB : negRGB;
+    const i = (y * 24 + x) * 4;
+    img.data[i] = Math.round(c[0] * a); img.data[i + 1] = Math.round(c[1] * a);
+    img.data[i + 2] = Math.round(c[2] * a); img.data[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+async function loadWeights(layer) {
+  if (backend !== 'local') return;
+  try {
+    const q = layer == null ? '' : '?layer=' + layer;
+    const d = await (await fetch(API_BASE + '/api/weights' + q)).json();
+    document.getElementById('w-inspector').style.display = 'block';
+    const sel = document.getElementById('w-layer-sel');
+    if (sel.options.length !== d.num_layers) {
+      sel.innerHTML = Array.from({ length: d.num_layers }, (_, i) => `<option value="${i}">L${i}</option>`).join('');
+    }
+    sel.value = String(d.layer);
+    if (d.picked) {
+      document.getElementById('w-mod-name').textContent = `L${d.layer}.${d.picked.name} [${d.picked.shape.join('x')}]`;
+      drawHeatmap('cv-w', d.picked.grid_w, [88, 196, 221], [190, 90, 210]);
+      drawHeatmap('cv-dw', d.picked.grid_dw, [252, 98, 85], [244, 208, 63]);
+    }
+    document.getElementById('w-tbody').innerHTML = d.modules.map(m =>
+      `<tr><td>${m.name}</td><td>${m.shape.join('x')}</td><td>${m.w_norm}</td><td>${m.w_std}</td><td style="color:${m.rel_pct > 0 ? 'var(--coral)' : 'var(--muted)'}">${m.rel_pct}%</td></tr>`
+    ).join('');
+  } catch (_) {}
+}
 
 init();
 </script>

@@ -210,6 +210,7 @@ def fit_activation_gate(
 def sae_clamp_residual(
     x: torch.Tensor, sae: TopKSAE, feature_ids: list[int], targets: list[float],
     gate: float = 1.0, preserve_norm: bool = True, act_gate: dict[str, Any] | None = None,
+    ridge_strength: float = 1.0, ridge_shift: float = 0.0,
 ) -> tuple[torch.Tensor, dict[str, float]]:
     """Exact TopK SAE error-preserving clamp + pure activation-space Ridge gate + L2 norm restore (INV-03)."""
     if not feature_ids or gate <= 0.0 or all(t <= 0.0 for t in targets):
@@ -223,11 +224,13 @@ def sae_clamp_residual(
     delta = torch.clamp(torch.tensor(targets, dtype=torch.float32, device=xf.device) - sae.encode(u)[0][..., idx_t], min=0.0) * float(gate)
     if float(delta.max().item()) <= 0.0:
         return x, {"max_delta": 0.0}
+    r = max(0.0, min(1.0, float(ridge_strength)))
     if act_gate is not None:
         d_c = act_gate["d_code"].to(device=xf.device, dtype=torch.float32)
         d_s = act_gate["d_subword"].to(device=xf.device, dtype=torch.float32)
-        g_int = torch.sigmoid(-28.0 * ((u @ d_c) - float(act_gate["tau_code"]))) * torch.sigmoid(-16.0 * ((u @ d_s) - float(act_gate["tau_subword"])))
-        delta = delta * g_int.unsqueeze(-1)
+        g_code = torch.sigmoid(-28.0 * ((u @ d_c) - (float(act_gate["tau_code"]) + float(ridge_shift))))
+        g_sub = torch.sigmoid(-16.0 * ((u @ d_s) - float(act_gate["tau_subword"])))
+        delta = delta * (((1.0 - r) + r * g_code) * g_sub).unsqueeze(-1)
     u_new = u + delta @ sae.W_dec[idx_t].to(device=xf.device, dtype=torch.float32)
     if preserve_norm:
         u_new = u_new / u_new.norm(dim=-1, keepdim=True).clamp(min=1e-6)

@@ -61,18 +61,37 @@ Basado en **Hinton & Zemel (NeurIPS 1993)** (*Helmholtz Free Energy*), **Aliahma
 
 ---
 
-## 🛠️ Cómo correr el laboratorio completo o entrenar tu LoRA
+## Cómo iniciar el laboratorio en clase (Día 2)
+
+El servidor carga `LFM2.5-1.2B-Instruct` con su adaptador LoRA, su SAE v4 y la detección automática de GPU CUDA (`float16` en RTX local; si no hay GPU cae a CPU `float32`).
+
+1. Forma más rápida en Windows (un doble clic): abre [lanzar_dia2.bat](lanzar_dia2.bat) en esta carpeta. Si el puerto `8765` ya está arriba solo abre el navegador; si no, inicia el servidor con `.venv\Scripts\python.exe` y abre `http://127.0.0.1:8765`.
+2. Desde terminal (PowerShell):
 
 ```powershell
-# 1. Laboratorio web interactivo (cambia entre LFM2-350M, Qwen2.5-0.5B y LFM2.5-1.2B al vuelo)
-python app.py
+cd C:\Users\Asus\Documents\code\3_products\workshop_AI\goldenbridge
+.\.venv\Scripts\python.exe app.py
+# Abre http://127.0.0.1:8765 en tu navegador (Ctrl+C apaga el servidor)
+```
 
-# 2. Entrenar adaptador LoRA sin leakage + SAE 4x post-LoRA (en GPU local o Google Colab T4)
-python train_code_lora.py --models "LiquidAI/LFM2-350M,Qwen/Qwen2.5-0.5B-Instruct,LiquidAI/LFM2.5-1.2B-Instruct" --epochs 6 --rank 16 --lr 2e-4 --retrain-sae --sae-expansion 4 --sae-epochs 40
+3. Sin servidor (modo estático o WASM/WebGPU): abre [static/index.html](static/index.html) o usa el enlace de la lámina 122 en la presentación del Día 2. Si después arrancas `lanzar_dia2.bat`, la página detecta `http://127.0.0.1:8765` sola.
+4. Controles listos para mostrar en clase:
+   - Pestaña 1 ("1. Qué cambia"): al elegir `ADN`, `La Muralla China`, `Golden Gate` o `Cuántica`, o pulsar los botones rápidos (`¿Quién eres?`, `Significado de la vida`, `Python con comentarios`, `Desayuno`), los deslizadores `α`, `Ridge` y `Shift` se fijan en sus valores calibrados.
+   - Pestaña 2 ("2. Espacio 3D"): nube de tokens reales en 3D, plano Ridge y comparación entre dirección SAE y una neurona individual.
+   - Pestaña 3 ("3. Qué cambia LoRA"): esquema 3D de `W` congelada frente a `r=16` y, al conectar `app.py`, el inspector de pesos reales por capa (`/api/weights`) con mapas 24×24 de `W` y `dW`.
+   - Para elegir otro modelo al arrancar: define `$env:GOLDENBRIDGE_MODEL = "Qwen2.5-0.5B-Instruct"` (o `"LFM2-350M"`) antes de correr `app.py`, o cámbialo en el selector superior.
 
-# 3. Suite de verificación de invariantes (INV-01..05)
-python eval_suite.py --unit-only
-python eval_suite.py --model models\LFM2.5-1.2B-Instruct --concept golden_gate --modes sae_clamp --sae-strength 2.45 --sae-features 12 --assert-pass
+---
+
+## 🛠️ Cómo entrenar tu LoRA o correr los invariantes
+
+```powershell
+# 1. Entrenar adaptador LoRA sin leakage + SAE 4x post-LoRA (en GPU local o Google Colab T4)
+.\.venv\Scripts\python.exe train_code_lora.py --models "LiquidAI/LFM2-350M,Qwen/Qwen2.5-0.5B-Instruct,LiquidAI/LFM2.5-1.2B-Instruct" --epochs 6 --rank 16 --lr 2e-4 --retrain-sae --sae-expansion 4 --sae-epochs 40
+
+# 2. Suite de verificación de invariantes (INV-01..05)
+.\.venv\Scripts\python.exe eval_suite.py --unit-only
+.\.venv\Scripts\python.exe eval_suite.py --model models\LFM2.5-1.2B-Instruct --concept golden_gate --modes sae_clamp --sae-strength 2.45 --sae-features 12 --assert-pass
 ```
 
 ## 📚 Referencias principales

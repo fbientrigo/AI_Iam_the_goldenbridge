@@ -66,6 +66,9 @@ class SteeringConfig:
     secondary_strength: float = 0.0
     sae_top_features: int = 16
     subword_gating: bool = True
+    ridge_strength: float = 1.0
+    ridge_shift: float = 0.0
+    prefill_gate: float = 0.65
 
 
 def _mlp_down_proj(layer: Any) -> Any:
@@ -259,6 +262,8 @@ class GoldenBridgeEngine:
 
         neg_cache: dict[tuple[str, ...], Any] = {}
         for cid in (concept_ids or list(CONCEPTS.keys())):
+            if not force and cid in self.probes:
+                continue
             spec = CONCEPTS[cid]
             if progress_cb:
                 progress_cb(f"Sondeando neuronas para '{spec.name}' ({len(spec.positive)} pos / {len(spec.negative)} neg)...")
@@ -350,10 +355,37 @@ class GoldenBridgeEngine:
     def discover_sae(self, force: bool = False, expansion: int = 2, k: int = 16, epochs: int = 20, progress_cb=None) -> dict[str, Any]:
         """Train or load one reproducible shared TopK SAE + closed-form Ridge residual gates."""
         if not force:
-            if self.sae_bundle is not None:
-                return self.sae_bundle
-            loaded = load_sae_bundle(self.sae_file, self.model_name, self.sae_layers)
+            loaded = self.sae_bundle if self.sae_bundle is not None else load_sae_bundle(self.sae_file, self.model_name, self.sae_layers)
             if loaded is not None:
+                missing = [cid for cid in CONCEPTS if cid not in loaded.get("concepts", {})]
+                if missing:
+                    sae = loaded["sae"]
+                    extra_texts = list(dict.fromkeys([
+                        *NEUTRAL_PASSAGES, *SAE_GENERAL_CORPUS,
+                        *(t for cid in missing for t in (*CONCEPTS[cid].positive, *CONCEPTS[cid].hard_negatives)),
+                    ]))
+                    per_layer_acts, _ = self._collect_multi_layer_tokens(extra_texts, self.sae_layers)
+                    W_U = self.model.get_output_embeddings().weight.detach().float().cpu()
+                    final_norm = getattr(self.model.model, "embedding_norm", None) or getattr(self.model.model, "norm", None)
+                    idx_map = {t: i for i, t in enumerate(extra_texts)}
+                    neu_idxs = [idx_map[t] for t in (*NEUTRAL_PASSAGES, *SAE_GENERAL_CORPUS)]
+                    loaded.setdefault("layer_concepts", {})
+                    for cid in missing:
+                        spec = CONCEPTS[cid]
+                        pos_i, hn_i = [idx_map[t] for t in spec.positive], [idx_map[t] for t in spec.hard_negatives]
+                        loaded["layer_concepts"][cid] = {
+                            li: discover_sae_features(sae, [per_layer_acts[li][i] for i in pos_i], [per_layer_acts[li][i] for i in hn_i], [per_layer_acts[li][i] for i in neu_idxs], W_U, self.tokenizer, spec.keywords, final_norm, top_n=16)
+                            for li in self.sae_layers
+                        }
+                        loaded["concepts"][cid] = discover_sae_features(
+                            sae,
+                            [per_layer_acts[li][i] for li in self.sae_layers for i in pos_i],
+                            [per_layer_acts[li][i] for li in self.sae_layers for i in hn_i],
+                            [per_layer_acts[li][i] for li in self.sae_layers for i in neu_idxs],
+                            W_U, self.tokenizer, spec.keywords, final_norm, top_n=16,
+                        )
+                    to_save = {k2: v2 for k2, v2 in loaded.items() if k2 != "sae"}
+                    save_sae_bundle(self.sae_file, to_save)
                 self.sae_bundle = loaded
                 return loaded
 
@@ -472,7 +504,7 @@ class GoldenBridgeEngine:
                             telemetry["layer_proj_before"][layer_idx].append(float((h[0, -1] @ watch_v).float()))
                         is_pre = h.shape[1] > 1
                         h_new = h.clone()
-                        st, _ = sae_clamp_residual(h_new[:, -1:, :] if is_pre else h_new, sae, fids, tgts, gate=(0.45 if is_pre else 1.0), preserve_norm=cfg.preserve_norm, act_gate=layer_ag)
+                        st, _ = sae_clamp_residual(h_new[:, -1:, :] if is_pre else h_new, sae, fids, tgts, gate=(cfg.prefill_gate if is_pre else 1.0), preserve_norm=cfg.preserve_norm, act_gate=layer_ag, ridge_strength=cfg.ridge_strength, ridge_shift=cfg.ridge_shift)
                         if is_pre:
                             h_new[:, -1:, :] = st
                         else:
@@ -512,10 +544,12 @@ class GoldenBridgeEngine:
                 if cid == watch_cid:
                     telemetry["clamped_neurons"].extend({k: n[k] for k in ("layer", "neuron", "layer_type", "cohens_d", "pos_peak_mean", "neg_peak_mean")} for n in selected[:24])
 
+        act_gates = (self.sae_bundle or {}).get("act_gates", {}) if cfg.subword_gating else {}
         for li, layer in enumerate(self.model.model.layers):
             wv = self.probes[watch_cid]["directions"][li].to(device=self.device, dtype=self.dtype) if watch_cid else None
+            ag = act_gates.get(li) if act_gates else None
             if wv is not None or li in res_specs:
-                def _mk_res(layer_idx=li, specs=res_specs.get(li, []), watch_v=wv):
+                def _mk_res(layer_idx=li, specs=res_specs.get(li, []), watch_v=wv, layer_ag=ag):
                     def hook(_m, _i, out):
                         is_t = isinstance(out, tuple)
                         h = out[0] if is_t else out
@@ -526,9 +560,19 @@ class GoldenBridgeEngine:
                             is_pre = h_new.shape[1] > 1
                             sl = h_new[:, -1:, :] if is_pre else h_new
                             onorm = sl.norm(dim=-1, keepdim=True)
+                            g_eff = None
+                            if layer_ag is not None:
+                                u = sl.float() / onorm.float().clamp(min=1e-6)
+                                d_c = layer_ag["d_code"].to(device=sl.device, dtype=torch.float32)
+                                d_s = layer_ag["d_subword"].to(device=sl.device, dtype=torch.float32)
+                                r = max(0.0, min(1.0, float(cfg.ridge_strength)))
+                                g_c = torch.sigmoid(-28.0 * ((u @ d_c) - (float(layer_ag["tau_code"]) + float(cfg.ridge_shift))))
+                                g_s = torch.sigmoid(-16.0 * ((u @ d_s) - float(layer_ag["tau_subword"])))
+                                g_eff = (((1.0 - r) + r * g_c) * g_s).unsqueeze(-1).to(dtype=sl.dtype)
                             for vec, tp, nm in specs:
-                                eff_tp = (nm + 0.55 * (tp - nm)) if is_pre else tp
-                                sl = sl + torch.clamp(eff_tp - (sl @ vec).unsqueeze(-1), min=0.0) * vec
+                                eff_tp = (nm + cfg.prefill_gate * (tp - nm)) if is_pre else tp
+                                step = torch.clamp(eff_tp - (sl @ vec).unsqueeze(-1), min=0.0) * vec
+                                sl = sl + (step * g_eff if g_eff is not None else step)
                             if cfg.preserve_norm:
                                 sl = sl * (onorm / (sl.norm(dim=-1, keepdim=True) + 1e-6))
                             if is_pre:
