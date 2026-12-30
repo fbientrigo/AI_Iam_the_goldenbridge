@@ -94,6 +94,12 @@ cd C:\Users\Asus\Documents\code\3_products\workshop_AI\goldenbridge
 .\.venv\Scripts\python.exe eval_suite.py --model models\LFM2.5-1.2B-Instruct --concept golden_gate --modes sae_clamp --sae-strength 2.45 --sae-features 12 --assert-pass
 ```
 
+## Issues conocidos e ideas futuras
+
+- [Issue #1 · Vectores bias-only (~172 KB) y sonda Ridge de bugs para swarms](https://github.com/fbientrigo/AI_Iam_the_goldenbridge/issues/1): resultados completos de las 4 etapas en `Qwen2.5-1.5B-Instruct` (sonda Ridge cero-tokens `AUROC = 0,800` y transferencia STEM a código `0,790`; `bias_only` con `0,0028%` de parámetros subiendo revisión de `50,0%` a `77,5%`, código de `4/12` a `6/12` y STEM de `7/12` a `8/12` con `ΔNLL = +0,0044`).
+- En [static/index.html](static/index.html), `La Muralla China` corre en vivo con su dirección completa 2048-D y compuerta Ridge (`feature_clamp`), mientras las vistas 3D estáticas de `static/viz_data.json` siguen mostrando la exportación previa de `ADN`, `Cuántica` y `Golden Gate`.
+- Los valores iniciales de `α`, `Ridge` y `Shift` están calibrados para `LFM2.5-1.2B-Instruct`; al cambiar en clase a `LFM2-350M` conviene bajar `α` unos `0,4` puntos.
+
 ## 📚 Referencias principales
 - Elhage et al. (2022), *Toy Models of Superposition* (Anthropic)
 - Bricken et al. (2023), *Towards Monosemanticity* (Anthropic)
